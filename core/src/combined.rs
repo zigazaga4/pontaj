@@ -9,8 +9,9 @@
 //!
 //! A person who is on two of the lists is written once (the tachograph first, then Categoria B, then the staff list) and the
 //! warnings of the file say so. A driver of the tachograph who also drove on Categoria B (the category D trips are on the
-//! tachograph, the small cars in the API) keeps one row with both: the hours of a day are the sum, and the cell of a day that has
-//! tachograph hours is yellow, while what Categoria B adds keeps the colour of the day (white, green on weekends).
+//! tachograph, the small cars in the API) keeps one row with both, also when the API writes his name shorter (see
+//! [`find_person`]): the hours of a day are the sum. The start and end times read from the tachograph are yellow (for everybody on
+//! the tachograph); the hours of the day, and the times of Categoria B, keep the colour of the day (white, green on weekends).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -22,7 +23,7 @@ use crate::catb::{self, excel::Book};
 use crate::excel::{build_audit, pontaj_sheet, xlsx_err};
 use crate::settings::Settings;
 use crate::rules::compute_totals;
-use crate::timesheet::{self, display_name, DayEntry, Employee, Group, TimeNote, Timesheet};
+use crate::timesheet::{self, display_name, find_person, DayEntry, Employee, Group, TimeNote, Timesheet};
 use crate::{Error, Result};
 
 /// What goes into the file of a month.
@@ -73,16 +74,20 @@ fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assemble
     for employee in tachograph.map(|t| t.employees.as_slice()).unwrap_or_default() {
         // Who is a truck driver is decided by the list in the settings, whatever the month on the screen says.
         let group = if settings.is_tir(&employee.name) { Group::Tir } else { Group::Tachograph };
-        add(&mut people, Employee { group, ..employee.clone() }, None, &mut warnings);
+        // Every time of a tachograph day is the tachograph's: yellow in the file.
+        let days = employee.days.iter().map(|day| DayEntry { tachograph_intervals: day.intervals.len(), ..day.clone() }).collect();
+        add(&mut people, Employee { group, days, ..employee.clone() }, None, &mut warnings);
     }
     if let Some(book) = book {
         for (index, employee) in book.timesheet(settings).employees.into_iter().enumerate() {
             // A tachograph driver who also drove on Categoria B: one row with both (the category D hours are the tachograph's).
-            let key = display_name(&employee.name, true);
-            let twin = people.iter().position(|(person, linked)| linked.is_none() && person.group.is_tachograph() && display_name(&person.name, true) == key);
+            // The card has the whole name, the API often one first name less ("BALTA IONEL-STEFAN" / "BALTA STEFAN").
+            let free: Vec<usize> = (0..people.len()).filter(|&at| people[at].1.is_none() && people[at].0.group.is_tachograph()).collect();
+            let twin = find_person(&employee.name, free.iter().map(|&at| people[at].0.name.as_str())).map(|i| free[i]);
             if let Some(at) = twin {
                 let merged = both(&people[at].0, &employee, norm_hours, settings);
-                warnings.push(format!("{} a lucrat și pe tahograf (categoria D), și pe Categoria B: apare o singură dată, cu orele de tahograf pe galben.", merged.name));
+                let also = if display_name(&employee.name, true) == display_name(&merged.name, true) { String::new() } else { format!(" (în Categoria B: {})", display_name(&employee.name, false)) };
+                warnings.push(format!("{}{also} a lucrat și pe tahograf (categoria D), și pe Categoria B: apare o singură dată, cu orele de pe tahograf pe galben.", merged.name));
                 people[at] = (merged, Some(index));
             } else {
                 add(&mut people, employee, Some(index), &mut warnings);
@@ -269,7 +274,22 @@ mod tests {
     }
 
     #[test]
-    fn in_the_file_the_cell_of_a_tachograph_day_is_yellow_and_the_hours_of_categoria_b_are_a_formula_added_to_it() {
+    fn the_api_writing_a_first_name_less_is_still_the_tachograph_driver() {
+        let settings = settings();
+        let tachograph = people(&["Balta Ionel-Stefan"], Group::Tachograph, 2026, 11, &settings);
+        let body = r#"{"data":[{"driver_id":7,"driver_name":"BALTA STEFAN","trip":{"type":"eco","id":"eco-9"},"route":{"from":"Aeroport Otopeni Bucuresti","to":"Constanta"},"departure":"2026-11-04 20:30","duration_minutes":240}]}"#;
+        let sheet = catb::apply_download(None, 2026, 11, &catb::api::parse_rows(body).unwrap(), "x", &settings);
+        let parts = Parts { year: 2026, month: 11, tachograph: Some(&tachograph), catb: Some(&sheet), staff: Vec::new() };
+        let book = Book::new(&sheet, &settings);
+        let assembled = assemble(&parts, &settings, Some(&book));
+        let names: Vec<&str> = assembled.sheet.employees.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["BALTA IONEL-STEFAN"], "one row, with the whole name of the card");
+        assert_eq!(assembled.catb_at[0], Some(0));
+        assert!(assembled.sheet.warnings.iter().any(|w| w.contains("BALTA IONEL-STEFAN") && w.contains("BALTA STEFAN")), "{:?}", assembled.sheet.warnings);
+    }
+
+    #[test]
+    fn in_the_file_the_times_of_the_tachograph_are_yellow_and_the_hours_of_categoria_b_are_a_formula_added_to_it() {
         use calamine::{open_workbook, Data, Reader, Xlsx};
         let settings = settings();
         let (tachograph, sheet) = amza_on_both(&settings);
@@ -284,16 +304,31 @@ mod tests {
         let own = Book::new(&sheet, &settings).timesheet(&settings).employees[0].days.iter().map(|d| d.hours.unwrap_or(0.0)).collect::<Vec<f64>>();
         // The first person (Amza) has his hours on the first row of data, one column per day from column E.
         let (row, col) = (crate::excel::FIRST_DATA_ROW, |day: u32| u32::from(crate::excel::FIRST_DAY_COL) + day - 1);
-        let fill = |day: u32| styles.get((row, col(day))).and_then(|s| s.fill.as_ref()).and_then(|f| f.get_color()).map(|c| (c.red, c.green, c.blue));
+        let fill_at = |r: u32, day: u32| styles.get((r, col(day))).and_then(|s| s.fill.as_ref()).and_then(|f| f.get_color()).map(|c| (c.red, c.green, c.blue)).filter(|c| *c != (0xFF, 0xFF, 0xFF));
+        let fill = |day: u32| fill_at(row, day);
         let formula = |day: u32| formulas.get_value((row, col(day))).cloned().unwrap_or_default();
-        assert_eq!(fill(3), Some((0xFF, 0xFF, 0x00)), "Tuesday 3: tachograph hours: yellow");
+        const YELLOW: Option<(u8, u8, u8)> = Some((0xFF, 0xFF, 0x00));
+        const WEEKEND: Option<(u8, u8, u8)> = Some((0xC3, 0xD6, 0x9B));
+        // The hours of a day are never yellow: the colour of the day.
+        assert_eq!(fill(3), None, "Tuesday 3: tachograph and Categoria B, the hours keep the colour of the day");
         assert!(formula(3).trim_start_matches('=').starts_with("8+N(IF("), "{}", formula(3));
         assert_eq!(values.get_value((row, col(3))), Some(&Data::Float(8.0 + own[2])));
-        assert_eq!(fill(7), Some((0xC3, 0xD6, 0x9B)), "Saturday 7: Categoria B only: the green of the weekend");
+        assert_eq!(fill(7), WEEKEND, "Saturday 7: Categoria B only: the green of the weekend");
         assert!(formula(7).trim_start_matches('=').starts_with("IF("), "{}", formula(7));
         assert_eq!(values.get_value((row, col(7))), Some(&Data::Float(own[6])));
-        assert_eq!(fill(2), Some((0xFF, 0xFF, 0x00)), "Monday 2: only the tachograph: yellow");
+        assert_eq!(fill(2), None, "Monday 2: only the tachograph, the hours are not yellow either");
         assert_eq!(values.get_value((row, col(2))), Some(&Data::Float(8.0)));
+        // The times under them: those of the tachograph are yellow, those of Categoria B after them are not.
+        let on_card = tachograph.employees[0].days[2].intervals.len() as u32;
+        assert!(on_card > 0);
+        let times = row + 2;
+        for k in 0..2 * on_card {
+            assert_eq!(fill_at(times + k, 3), YELLOW, "Tuesday 3, time {k} of the tachograph");
+        }
+        assert!(values.get_value((times + 2 * on_card, col(3))).is_some(), "the trip of Categoria B is written after the card");
+        assert_eq!((fill_at(times + 2 * on_card, 3), fill_at(times + 2 * on_card + 1, 3)), (None, None), "Tuesday 3, the trip of Categoria B");
+        assert_eq!((fill_at(times, 2), fill_at(times + 1, 2)), (YELLOW, YELLOW), "Monday 2, the tachograph");
+        assert_eq!((fill_at(times, 7), fill_at(times + 1, 7)), (WEEKEND, WEEKEND), "Saturday 7, Categoria B on a weekend");
         std::fs::remove_file(&path).ok();
     }
 

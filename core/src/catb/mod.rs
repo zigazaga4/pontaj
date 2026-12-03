@@ -15,6 +15,7 @@ mod places;
 mod pontaj;
 pub mod reconcile;
 pub mod store;
+mod tachograph;
 pub mod tariffs;
 mod transfers;
 mod weeks;
@@ -26,6 +27,7 @@ pub use merge::{borrow_neighbors, merge_rows, new_sheet};
 pub use leaves::strip_plan;
 pub use model::*;
 pub use overlap::{resolve_overlap, Resolved};
+pub use tachograph::attach as attach_tachograph;
 pub use transfers::move_transfer;
 
 use crate::settings::Settings;

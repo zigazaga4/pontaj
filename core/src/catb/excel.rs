@@ -924,6 +924,7 @@ fn remark_label(code: &str) -> &'static str {
         "long_day" => "Zi peste norma zilnică",
         "place_differs" => "Loc diferit între curse",
         "excursion_done" => "Excursie (în tahograf)",
+        "on_tachograph" => "Drum pe tahograf",
         "overlap" => "Curse suprapuse",
         "no_tariff" => "Fără tarif",
         _ => "Observație",

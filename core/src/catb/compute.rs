@@ -83,17 +83,19 @@ pub(super) fn effective(trip: &Trip, cfg: &CatbSettings) -> Effective {
     let regular = match trip.kind {
         TripKind::Eco | TripKind::Passenger | TripKind::Transfer => true,
         TripKind::Private | TripKind::Vip => cfg.main_route_private_regular && places::is_regular_route(&from, &to),
-        TripKind::Bus => false,
+        TripKind::Bus | TripKind::Tachograph => false,
     };
     let (mut price, mut price_note) = price_of(trip, regular, &from, &to, cfg);
     let mut counts_hours = regular || cfg.count_other_trips;
     // A trip beyond the county with no tariff (and no price typed by hand) is an excursion: the tachograph has it, so it
     // leaves Categoria B by itself. Adding a tariff for the place (Rules) or typing a price brings it back as a paid trip.
-    let excursion = !regular && price_note == NO_TARIFF && is_far_route(&from, &to, cfg);
+    // A drive the tachograph shows (a Sprinter to Otopeni) is the same: it is counted there, never here.
+    let on_tachograph = trip.kind == TripKind::Tachograph;
+    let excursion = on_tachograph || (!regular && price_note == NO_TARIFF && is_far_route(&from, &to, cfg));
     if excursion {
         counts_hours = false;
         price = 0.0;
-        price_note = EXCURSION_NOTE.into();
+        price_note = if on_tachograph { TACHOGRAPH_NOTE } else { EXCURSION_NOTE }.into();
     }
     Effective { departure: Some(departure), arrival, from, to, minutes, regular, counts_hours, excursion, price, price_note, work_day: Some(departure.date()), ..Default::default() }
 }
@@ -152,6 +154,9 @@ pub const NO_TARIFF: &str = "fără tarif";
 
 /// Note of a trip that belongs to an excursion.
 pub const EXCURSION_NOTE: &str = "excursie: se pontează din tahograf";
+
+/// Note of a drive the tachograph shows instead of a drive made up by the app (see [`super::transfers`]).
+pub const TACHOGRAPH_NOTE: &str = "drum de pe tahograf: se pontează din tahograf, nu aici";
 
 fn price_of(trip: &Trip, regular: bool, from: &str, to: &str, cfg: &CatbSettings) -> (f64, String) {
     if let Some(price) = trip.edit.price {
@@ -305,8 +310,9 @@ fn pause_alerts(pause: &Pause, between: &[&Trip], settings: &Settings) -> Vec<Al
         alerts.push(Alert::new("overlap", Level::Alert, format!("Cursele se suprapun cu {}.", fmt_duration(-pause.gap_min))));
         return alerts;
     }
-    if between.iter().any(|t| t.eff.excursion) {
-        let place = between.iter().find(|t| t.eff.excursion).or(between.first()).map_or_else(|| pause.place_to.clone(), |t| t.eff.to.clone());
+    // A drive of the tachograph says so on its own day (see `days`); only a real excursion is told here.
+    if between.iter().any(|t| t.eff.excursion && t.kind != TripKind::Tachograph) {
+        let place = between.iter().find(|t| t.eff.excursion && t.kind != TripKind::Tachograph).map_or_else(|| pause.place_to.clone(), |t| t.eff.to.clone());
         let dates = match (pause.start, pause.end) {
             (Some(start), Some(end)) => format!(", {} – {}", start.format("%d.%m"), end.format("%d.%m")),
             _ => String::new(),
@@ -405,6 +411,21 @@ fn days(driver: &Driver, year: i32, month: u32, settings: &Settings) -> Vec<DayR
             );
             row.alerts.push(Alert::new("transfer", Level::Info, text));
         }
+    }
+    // A drive the tachograph shows counts nowhere here, but its day says why no drive was made up for it.
+    for trip in driver.trips.iter().filter(|t| !t.edit.removed && t.kind == TripKind::Tachograph) {
+        let eff = &trip.eff;
+        let (Some(start), Some(end)) = (eff.departure, eff.arrival) else { continue };
+        let Some(row) = eff.work_day.and_then(|day| day_row(&mut rows, day, year, month)) else { continue };
+        let text = format!(
+            "{} → {}, {}–{}: e pe tahograf ({}), nu e o deplasare. Se pontează din tahograf, aici nu se numără.",
+            eff.from,
+            eff.to,
+            start.format("%H:%M"),
+            end.format("%H:%M"),
+            if driver.tachograph_name.is_empty() { driver.name.as_str() } else { driver.tachograph_name.as_str() }
+        );
+        row.alerts.push(Alert::new("on_tachograph", Level::Info, text));
     }
     for pause in &driver.pauses {
         let Some(row) = pause.day.and_then(|day| day_row(&mut rows, day, year, month)) else { continue };

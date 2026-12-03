@@ -21,6 +21,13 @@
 //!
 //! The day on which the driver really made the drive is not in the API, so every drive can be moved by whole days
 //! ([`move_transfer`]) and moved back.
+//!
+//! A drive the tachograph explains is not made up. A driver who also drives category D cars goes to Otopeni with a Sprinter
+//! (on the tachograph, left out of the API's trips for Categoria B) and comes back with a Vito: when the card shows him driving
+//! in the hours before the trip from Otopeni (or after the arrival there, for the way back), that was the drive. It is listed as
+//! a [`TripKind::Tachograph`] with the times of the card, counts nowhere here (the tachograph counts it) and cannot be moved.
+//! The reports come days later, so this is decided again on every recompute: the made-up drive turns into the tachograph's
+//! as soon as the report is in the app (see [`super::tachograph`]).
 
 use chrono::{Datelike, Duration, NaiveDateTime};
 
@@ -76,6 +83,7 @@ fn decided(driver: &Driver, prev: &str, next: &str) -> bool {
 /// The drives the rules ask for in this month, with the times and places the rules give them.
 fn wanted(driver: &Driver, year: i32, month: u32, cfg: &CatbSettings) -> Vec<Trip> {
     let length = Duration::minutes(i64::from(cfg.transfer_min.max(1)));
+    let explain = Duration::hours(EXPLAIN_HOURS);
     let legs = sequence(driver, cfg);
     let mut out = Vec::new();
     for pair in legs.windows(2) {
@@ -98,10 +106,32 @@ fn wanted(driver: &Driver, year: i32, month: u32, cfg: &CatbSettings) -> Vec<Tri
         if end <= start || (start.year(), start.month()) != (year, month) {
             continue;
         }
+        // The tachograph shows him driving while the drive would be made (a Sprinter to Otopeni, a coach back): that was the
+        // way, and it is counted there. It is listed for what it is, from the first to the last period of the card.
+        let window = if places::is_bucharest(&b.from) {
+            (b.departure - explain).max(a.arrival.unwrap_or(a.departure))..b.departure
+        } else {
+            start..(start + explain).min(b.departure)
+        };
+        if let Some((first, last)) = on_tachograph(driver, window) {
+            let label = format!("pe tahograf ({}): {} → {}", driver.tachograph_name, a.to, b.from);
+            let id = format!("tah-{}", id.trim_start_matches("gen-"));
+            out.push(Trip { id, kind: TripKind::Tachograph, label, from: a.to.clone(), to: b.from.clone(), departure: first, arrival: Some(last), generated: true, ..Default::default() });
+            continue;
+        }
         let label = format!("deplasare adăugată de aplicație: {} → {}", a.to, b.from);
         out.push(Trip { id, kind: TripKind::Transfer, label, from: a.to.clone(), to: b.from.clone(), departure: start, arrival: Some(end), generated: true, ..Default::default() });
     }
     out
+}
+
+/// How far from the trip at Otopeni the tachograph is looked at: the Sprinter may arrive hours before the Vito leaves back.
+const EXPLAIN_HOURS: i64 = 12;
+
+/// The periods of the driver's tachograph that fall in `window`, from the start of the first to the end of the last.
+fn on_tachograph(driver: &Driver, window: std::ops::Range<NaiveDateTime>) -> Option<(NaiveDateTime, NaiveDateTime)> {
+    let inside: Vec<&TachographSpan> = driver.tachograph.iter().filter(|span| span.start < window.end && span.end > window.start).collect();
+    Some((inside.iter().map(|span| span.start).min()?, inside.iter().map(|span| span.end).max()?))
 }
 
 /// Brings the generated trips of the driver in line with his real ones: adds the missing, drops the ones no longer needed,
@@ -116,7 +146,7 @@ pub(super) fn sync(driver: &mut Driver, year: i32, month: u32, settings: &Settin
             Some(trip) => {
                 // The rules' times, moved by the days the office moved the drive.
                 let shift = Duration::days(i64::from(trip.moved_days));
-                (trip.from, trip.to, trip.departure, trip.arrival, trip.label) = (fresh.from, fresh.to, fresh.departure + shift, fresh.arrival.map(|a| a + shift), fresh.label);
+                (trip.kind, trip.from, trip.to, trip.departure, trip.arrival, trip.label) = (fresh.kind, fresh.from, fresh.to, fresh.departure + shift, fresh.arrival.map(|a| a + shift), fresh.label);
             }
             None => driver.trips.push(fresh),
         }
@@ -137,7 +167,8 @@ pub(super) fn sync(driver: &mut Driver, year: i32, month: u32, settings: &Settin
 /// `compute::same_outing`), so the way there and the way back never end up on two different days of the Excel.
 pub fn move_transfer(mut driver: Driver, id: &str, days: i32, year: i32, month: u32, settings: &Settings) -> Result<Driver> {
     recompute_driver(&mut driver, year, month, settings);
-    let Some(trip) = driver.trips.iter_mut().find(|t| t.generated && t.id == id) else { return Err(Error::new("Nu găsesc deplasarea.")) };
+    // A drive of the tachograph is where the card puts it: only the drives made up by the app can be moved.
+    let Some(trip) = driver.trips.iter_mut().find(|t| t.generated && t.kind == TripKind::Transfer && t.id == id) else { return Err(Error::new("Nu găsesc deplasarea.")) };
     let shift = Duration::days(i64::from(days));
     let landing = trip.eff.departure.map(|d| d + shift);
     if landing.is_some_and(|d| (d.year(), d.month()) != (year, month)) {
@@ -468,6 +499,83 @@ mod tests {
         d.pause_edits[0].note = "foaia".into();
         run(&mut d, 11);
         assert_eq!(generated(&d).len(), 1);
+    }
+
+    fn span(start: &str, end: &str) -> TachographSpan {
+        TachographSpan { start: parse_time(start).unwrap(), end: parse_time(end).unwrap() }
+    }
+
+    /// Baltă Ștefan, November: on the 3rd a pair with a Vito, on the 4th only the way back from Otopeni with a Vito at 20:30.
+    /// He went there with a Sprinter (category D, on the tachograph: 14:28–18:32), which the trips of Categoria B do not have.
+    fn balta() -> Driver {
+        let mut d = driver(vec![
+            trip("eco-1", "Constanta", OTOPENI, "2026-11-03 02:00", "2026-11-03 05:00"),
+            trip("eco-2", OTOPENI, "Constanta", "2026-11-03 08:00", "2026-11-03 11:00"),
+            trip("eco-3", OTOPENI, "Constanta", "2026-11-04 20:30", "2026-11-05 00:30"),
+        ]);
+        d.name = "BALTA STEFAN".into();
+        d
+    }
+
+    #[test]
+    fn a_drive_the_tachograph_shows_is_not_made_up_and_counts_nowhere() {
+        let mut d = balta();
+        run(&mut d, 11);
+        assert_eq!(generated(&d).iter().map(|t| (t.id.as_str(), t.kind)).collect::<Vec<_>>(), [("gen-pre-eco-3", TripKind::Transfer)], "without the report: the drive to Otopeni is made up");
+        assert_eq!(times(generated(&d)[0]), ("04.11 17:30".into(), "04.11 20:30".into()));
+        let fourth = |d: &Driver| d.days.iter().find(|r| r.date == NaiveDate::from_ymd_opt(2026, 11, 4)).cloned().unwrap();
+        assert_eq!((fourth(&d).legs, fourth(&d).trip_min), (2, 180 + 240));
+
+        // The report of the tachograph comes in a week later: the Sprinter to Otopeni was the way there.
+        d.tachograph = vec![span("2026-11-01 00:00", "2026-11-01 04:47"), span("2026-11-04 14:28", "2026-11-04 18:32")];
+        d.tachograph_name = "BALTA IONEL-STEFAN".into();
+        run(&mut d, 11);
+        let made = generated(&d);
+        assert_eq!(made.iter().map(|t| (t.id.as_str(), t.kind)).collect::<Vec<_>>(), [("tah-pre-eco-3", TripKind::Tachograph)], "the made-up drive is gone");
+        let drive = made[0];
+        assert_eq!(times(drive), ("04.11 14:28".into(), "04.11 18:32".into()), "the times of the card");
+        assert_eq!((drive.eff.from.as_str(), drive.eff.to.as_str()), ("Constanta", OTOPENI));
+        assert!(drive.eff.excursion && !drive.eff.counts_hours && !drive.eff.regular && drive.eff.price == 0.0, "{:?}", drive.eff);
+        assert!(drive.label.contains("BALTA IONEL-STEFAN"), "{}", drive.label);
+        // The 4th has only the way back with the Vito (and the hour added to it); the day says why.
+        let day = fourth(&d);
+        assert_eq!((day.legs, day.trip_min, day.pay_legs), (1, 240, 120.0));
+        assert!(day.alerts.iter().any(|a| a.code == "on_tachograph" && a.text.contains("14:28–18:32") && a.text.contains("BALTA IONEL-STEFAN")), "{:?}", day.alerts);
+        assert!(day.alerts.iter().all(|a| a.code != "transfer"));
+        assert!(d.pauses.iter().all(|p| p.alerts.iter().all(|a| a.code != "excursion_done")), "it is not an excursion");
+        // Only the drives made up by the app move by days.
+        assert!(move_transfer(d.clone(), "tah-pre-eco-3", -1, 2026, 11, &Settings::default()).is_err());
+        // Idempotent, and the report taken out brings the made-up drive back.
+        let once = d.clone();
+        run(&mut d, 11);
+        assert_eq!(d, once);
+        d.tachograph.clear();
+        run(&mut d, 11);
+        assert_eq!(generated(&d).iter().map(|t| t.kind).collect::<Vec<_>>(), [TripKind::Transfer]);
+    }
+
+    #[test]
+    fn work_on_the_card_long_before_the_trip_from_otopeni_explains_nothing() {
+        // On the card only at 02:00–03:00 on the 4th: 17 hours before the Vito leaves Otopeni, another job.
+        let mut d = balta();
+        d.tachograph = vec![span("2026-11-04 02:00", "2026-11-04 03:00")];
+        run(&mut d, 11);
+        assert_eq!(generated(&d).iter().map(|t| t.kind).collect::<Vec<_>>(), [TripKind::Transfer]);
+    }
+
+    #[test]
+    fn the_way_back_from_otopeni_on_the_tachograph_is_not_made_up_either() {
+        // To Otopeni with a Vito, back with a Sprinter (on the card 10:00–13:10), the next trip of Categoria B from Constanța.
+        let mut d = driver(vec![trip("eco-1", "Constanta", OTOPENI, "2026-11-05 06:00", "2026-11-05 09:00"), trip("eco-2", "Constanta", OTOPENI, "2026-11-06 06:00", "2026-11-06 09:00")]);
+        run(&mut d, 11);
+        assert_eq!(generated(&d)[0].id, "gen-ret-eco-1");
+        d.tachograph = vec![span("2026-11-05 10:00", "2026-11-05 13:10")];
+        run(&mut d, 11);
+        let made = generated(&d);
+        assert_eq!(made.iter().map(|t| (t.id.as_str(), t.kind)).collect::<Vec<_>>(), [("tah-ret-eco-1", TripKind::Tachograph)]);
+        assert_eq!(times(made[0]), ("05.11 10:00".into(), "05.11 13:10".into()));
+        let day = d.days.iter().find(|r| r.date == NaiveDate::from_ymd_opt(2026, 11, 5)).unwrap();
+        assert_eq!((day.legs, day.trip_min), (1, 180));
     }
 
     #[test]

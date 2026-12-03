@@ -189,12 +189,24 @@ fn open_catb(app: &AppHandle, year: i32, month: u32, settings: &Settings) -> Cmd
     let dir = catb_dir(app)?;
     let mut sheet = catb::store::load(&dir, year, month).map_err(|e| e.to_string())?;
     if let Some(sheet) = &mut sheet {
+        attach_tachograph(app, sheet, settings);
         // A month downloaded before the days around it were kept still gets the drives between months: the months
         // saved beside it have exactly those trips. The drivers taken out of the pontaj stay out of every month.
         let (previous, next) = catb::store::load_around(&dir, year, month);
         catb::open_saved(sheet, previous, next, settings);
     }
     Ok(sheet)
+}
+
+/// Gives the drivers of a Categoria B month what the tachograph reports kept on this computer show for them (the month and the
+/// ones beside it): a drive the card explains (a Sprinter to Otopeni) is not made up. Done on every opening and download, so
+/// reports read days later, and the months already saved, set themselves right. The sheet must be recomputed after it.
+fn attach_tachograph(app: &AppHandle, sheet: &mut catb::Sheet, settings: &Settings) {
+    let Ok(dir) = history_dir(app) else { return };
+    let (year, month) = (sheet.year, sheet.month);
+    let around = [if month == 1 { (year - 1, 12) } else { (year, month - 1) }, (year, month), if month == 12 { (year + 1, 1) } else { (year, month + 1) }];
+    let months: Vec<Timesheet> = around.into_iter().filter_map(|(y, m)| history::open(&dir, y, m, settings).ok().flatten()).collect();
+    catb::attach_tachograph(sheet, &months.iter().collect::<Vec<_>>());
 }
 
 /// The months saved on this computer, newest first.
@@ -218,8 +230,15 @@ async fn catb_download(year: i32, month: u32, settings: Settings) -> CmdResult<c
 
 /// The other half: puts rows from `catb_download` into the open sheet (nothing is saved here; the screen saves).
 #[tauri::command]
-async fn catb_merge(sheet: Option<catb::Sheet>, parsed: catb::api::Parsed, year: i32, month: u32, settings: Settings) -> CmdResult<catb::Sheet> {
-    blocking(move || Ok(catb::merge_download(sheet, year, month, &parsed, &settings))).await
+async fn catb_merge(app: AppHandle, sheet: Option<catb::Sheet>, parsed: catb::api::Parsed, year: i32, month: u32, settings: Settings) -> CmdResult<catb::Sheet> {
+    blocking(move || {
+        let mut sheet = catb::merge_download(sheet, year, month, &parsed, &settings);
+        // The reports of the tachograph read since the month was opened (and the drivers new in this download) count at once.
+        attach_tachograph(&app, &mut sheet, &settings);
+        catb::recompute(&mut sheet, &settings);
+        Ok(sheet)
+    })
+    .await
 }
 
 #[tauri::command]

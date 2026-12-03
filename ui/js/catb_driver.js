@@ -7,7 +7,8 @@ import { LEAVE_TYPES, boundInput } from "./table.js";
 import { flaggedWeeks, weeksBody } from "./catb_weeks.js";
 import { duration, formatWhen, hhmm, hoursText, isoAt, isoClock, isoDate, lei, parseHm, parseHours, shortDate, signed, spanText, weekdayName } from "./time.js";
 
-export const KIND_LABELS = { eco: "Eco", private: "Privată", vip: "VIP", bus: "Autocar", passenger: "Pasager", transfer: "Deplasare" };
+export const KIND_LABELS = { eco: "Eco", private: "Privată", vip: "VIP", bus: "Autocar", passenger: "Pasager", transfer: "Deplasare", tachograph: "Tahograf" };
+const TACHOGRAPH_HINT = "Drumul dintre două curse este pe tahograf (de exemplu cu un Sprinter, categoria D), cu orele de pe card: de aceea aplicația nu a mai adăugat o deplasare. Se pontează din tahograf, aici nu se numără. Apare singur când raportul de tahograf al lunii este în aplicație.";
 const GENERATED_HINT = "Adăugată de aplicație: șoferul a ajuns într-un loc și următoarea cursă pleacă din altul (Otopeni la un capăt), iar drumul ăsta nu apare în API (a mers cu mașina goală sau ca pasager). Se numără ca o cursă regulată. Poți schimba orele și locurile, o poți muta cu o zi înainte sau după (și o pui la loc) sau o poți scoate cu ✕.";
 // The only two things a wait between regular trips can be: waiting at Otopeni (counts) or a break (counts nothing).
 const PAUSE_CHOICES = [
@@ -252,13 +253,14 @@ function tripRow(trip, edit, moveTrip, driver) {
   const notes = [
     trip.generated && trip.movedDays ? h("small", { class: "moved-note" }, `mutată ${movedText(trip.movedDays)}`) : null,
     sameShiftNote(trip),
-    trip.generated && !removed ? moveControls(trip, moveTrip) : null,
+    trip.generated && trip.kind === "transfer" && !removed ? moveControls(trip, moveTrip) : null,
   ].filter(Boolean);
+  const hint = trip.kind === "tachograph" ? `${TACHOGRAPH_HINT} (${trip.label})` : GENERATED_HINT;
   const cells = [
     h("div", { class: "c-kind" },
-      h("span", { class: `badge ${trip.kind}`, title: trip.generated ? GENERATED_HINT : trip.car ? `Mașina din API: ${carText(trip)}` : "" }, KIND_LABELS[trip.kind] ?? trip.kind),
+      h("span", { class: `badge ${trip.kind}`, title: trip.generated ? hint : trip.car ? `Mașina din API: ${carText(trip)}` : "" }, KIND_LABELS[trip.kind] ?? trip.kind),
       trip.manual ? h("span", { class: "muted", title: "Adăugată manual" }, " ✎") : null,
-      trip.generated ? h("span", { class: "muted", title: GENERATED_HINT }, " auto") : null),
+      trip.generated ? h("span", { class: "muted", title: hint }, " auto") : null),
     h("div", { class: "c-time" }, timeCell(driver, trip, "departure", edit)),
     h("div", { class: "c-time" }, timeCell(driver, trip, "arrival", edit)),
     h("div", { class: "c-place" }, placeInput(trip, "from", edit)),
@@ -268,7 +270,7 @@ function tripRow(trip, edit, moveTrip, driver) {
     h("div", { class: "c-act" },
       removed
         ? h("button", { class: "icon-btn", title: "Pune cursa la loc", onclick: () => edit((d) => (d.trips.find((x) => x.id === trip.id).edit.removed = false)) }, "↺")
-        : h("button", { class: "icon-btn", title: trip.manual ? "Șterge cursa adăugată" : trip.generated ? "Scoate deplasarea (nu se mai generează la locul ăsta)" : "Scoate cursa din pontaj", onclick: () => edit((d) => {
+        : h("button", { class: "icon-btn", title: trip.manual ? "Șterge cursa adăugată" : trip.kind === "tachograph" ? "Ascunde rândul (drumul rămâne pe tahograf)" : trip.generated ? "Scoate deplasarea (nu se mai generează la locul ăsta)" : "Scoate cursa din pontaj", onclick: () => edit((d) => {
             if (trip.manual) d.trips.splice(d.trips.findIndex((x) => x.id === trip.id), 1);
             else d.trips.find((x) => x.id === trip.id).edit.removed = true;
           }) }, "✕")),
@@ -534,7 +536,7 @@ function daySection(driver, sheet, date, trips, edit, { resolveOverlap, moveTrip
             `(include ${joined.length === 1 ? "cursa" : "cursele"} de pe ziua următoare, ${[...new Set(joined.map((t) => shortDate(isoDate(t.eff.departure))))].join(", ")})`)
         : null,
       elsewhere ? h("span", { class: "pill" }, `(orele se numără pe ziua dinainte, ${[...new Set(trips.map((t) => shortDate(t.eff.workDay)))].join(", ")})`) : null,
-      excursionOnly ? h("span", { class: "pill excursion" }, "excursie · se pontează din tahograf") : null,
+      excursionOnly ? h("span", { class: "pill excursion" }, trips.every((t) => t.kind === "tachograph") ? "drum pe tahograf · se pontează din tahograf" : "excursie · se pontează din tahograf") : null,
       excluded ? h("span", { class: "pill" }, "scoasă din pontaj") : null,
       adjusted ? h("span", { class: "pill adjusted", title: "Orele zilei au fost aduse la ce scria în Excel" }, "ore fixate după Excel") : null,
       cars.length ? h("small", { class: "muted", title: "Mașina, modelul și locurile din API (model sau locuri mari = vehicul de categoria D)" }, cars.join(" / ")) : null),
@@ -640,7 +642,7 @@ export function renderCatbDriver(container, ctx) {
   const sheet = ctx.sheet();
   const edit = ctx.edit;
   const t = driver.totals;
-  const excursions = driver.trips.filter((trip) => trip.eff.excursion && !trip.edit.removed).length;
+  const excursions = driver.trips.filter((trip) => trip.eff.excursion && trip.kind !== "tachograph" && !trip.edit.removed).length;
 
   const proposals = driver.proposals.length
     ? h("div", { class: "proposals" },

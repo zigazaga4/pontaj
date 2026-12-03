@@ -175,9 +175,17 @@ pub struct DayEntry {
     /// Grid mode only: the intervals do not add up to the hours (hand-edited day).
     pub intervals_off: bool,
     /// Only in the one Excel file, for somebody who worked on the tachograph (category D) and on Categoria B: the part of `hours`
-    /// that comes from the tachograph. Its cell is yellow; what Categoria B adds keeps the colour of the day. See [`crate::combined`].
+    /// that comes from the tachograph, written as a number before the formula of Categoria B. See [`crate::combined`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tachograph_hours: Option<f64>,
+    /// Only in the one Excel file: how many of the first `intervals` come from the tachograph. Their start and end cells are
+    /// yellow; the times of Categoria B after them keep the colour of the day. See [`crate::combined`].
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tachograph_intervals: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -208,6 +216,38 @@ pub fn display_name(raw: &str, plain: bool) -> String {
             other => other,
         })
         .collect()
+}
+
+/// The words of a name, as [`display_name`] writes it without diacritics, a double name split in two: "Baltă Ionel-Ștefan" →
+/// `BALTA`, `IONEL`, `STEFAN`.
+fn name_words(raw: &str) -> Vec<String> {
+    let mut words: Vec<String> = display_name(raw, true).split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).map(String::from).collect();
+    words.sort();
+    words
+}
+
+/// Are the two names written for the same person in two lists? The same words in any order ("POPA ION" and "ION POPA"), or all
+/// the words of the shorter name, at least two of them, in the longer one: the tachograph card has the whole name ("BALTA
+/// IONEL-STEFAN"), the API often only one of the first names ("BALTA STEFAN").
+pub fn same_person(a: &str, b: &str) -> bool {
+    let (a, b) = (name_words(a), name_words(b));
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    !short.is_empty() && (short == long || (short.len() >= 2 && short.iter().all(|w| long.contains(w))))
+}
+
+/// The position of `name` among `names`: the same name first (as [`display_name`] writes it), else the only one that is the same
+/// person by [`same_person`]. Two that could both be him give nothing: a guess between two people is worse than none.
+pub fn find_person<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let names: Vec<&str> = names.into_iter().collect();
+    let key = display_name(name, true);
+    if let Some(at) = names.iter().position(|other| display_name(other, true) == key) {
+        return Some(at);
+    }
+    let mut alike = names.iter().enumerate().filter(|(_, other)| same_person(name, other)).map(|(at, _)| at);
+    match (alike.next(), alike.next()) {
+        (Some(at), None) => Some(at),
+        _ => None,
+    }
 }
 
 /// The month the reports cover: the report period if printed, else the most frequent month.
@@ -387,6 +427,23 @@ mod tests {
             })
             .collect();
         DriverReport { name: name.into(), company: "EXEMPLU SRL".into(), location: String::new(), period: None, segments, source: source.into() }
+    }
+
+    #[test]
+    fn the_same_person_written_two_ways_is_found_and_two_candidates_are_not_guessed_between() {
+        assert!(same_person("BALTA IONEL-STEFAN", "Baltă Ștefan"), "the card has both first names, the API one of them");
+        assert!(same_person("Popa Ion", "ION POPA"));
+        assert!(same_person("Balta Ionel Stefan", "BALTA IONEL-STEFAN"));
+        assert!(!same_person("Balta Ionel-Stefan", "Balta Mihai"), "another first name is another person");
+        assert!(!same_person("Balta Ionel-Stefan", "Balta"), "a surname alone says nothing");
+        assert!(!same_person("Popa Ion", "Popescu Ion"));
+        let card = ["AMZA PAULICA", "BALTA IONEL-STEFAN", "BANU MARIAN"];
+        assert_eq!(find_person("BALTA STEFAN", card), Some(1));
+        assert_eq!(find_person("Amza Paulică", card), Some(0));
+        assert_eq!(find_person("Banu Ion", card), None);
+        // Two people who could both be "POPA ION": no guess. The very same name still wins.
+        assert_eq!(find_person("Popa Ion", ["POPA ION VASILE", "POPA ION-MIHAI"]), None);
+        assert_eq!(find_person("Popa Ion", ["POPA ION VASILE", "POPA ION"]), Some(1));
     }
 
     #[test]

@@ -24,6 +24,9 @@ pub enum TripKind {
     /// Made by the app: the drive (empty car, or as a passenger) that explains how the driver got from where one regular
     /// trip ended to where the next one starts (see [`super::transfers`]). Counts as a regular leg.
     Transfer,
+    /// Made by the app instead of a [`TripKind::Transfer`] when the tachograph shows that the driver was driving then (a
+    /// Sprinter to Otopeni, a Vito back): the drive is on the tachograph, so here it counts nowhere and only explains the way.
+    Tachograph,
 }
 
 impl TripKind {
@@ -44,6 +47,7 @@ impl TripKind {
             Self::Bus => "Autocar",
             Self::Passenger => "Pasager",
             Self::Transfer => "Deplasare",
+            Self::Tachograph => "Tahograf",
         }
     }
 }
@@ -384,6 +388,14 @@ pub struct Week {
     pub few_free: bool,
 }
 
+/// A period the tachograph card shows as work (from its start to its end, as the report joins the activities).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TachographSpan {
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Driver {
@@ -410,6 +422,11 @@ pub struct Driver {
     /// trips between months can be explained (see [`super::transfers`]). Replaced by every download.
     pub before: Vec<Trip>,
     pub after: Vec<Trip>,
+    /// When the tachograph shows him driving (the same person on the tachograph reports of the month and of the months beside
+    /// it, see [`super::tachograph`]), and his name there. Brought in again every time the month is opened or downloaded, so
+    /// reports read days later still explain the drives between his trips (see [`super::transfers`]).
+    pub tachograph: Vec<TachographSpan>,
+    pub tachograph_name: String,
     // --- derived ---
     /// The days of the month on which the driver has no trip at all (weekends and holidays included): the days that can
     /// be marked as leave.

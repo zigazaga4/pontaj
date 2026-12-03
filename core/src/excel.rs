@@ -315,10 +315,9 @@ fn write_employee(
             st.base.clone()
         };
         let linked = hours_from.and_then(|f| f(nr - 1, info.day));
-        // Somebody on the tachograph (category D) and on Categoria B: the cell of a day with tachograph hours is yellow, the other
-        // days keep the colour of the day.
+        // The hours of the day keep the colour of the day, also on a day with tachograph hours: only the times read from the
+        // tachograph are yellow (below).
         let tachograph = entry.tachograph_hours.filter(|hours| *hours > 0.0);
-        let hours_fmt = if tachograph.is_some() { st.fill(YELLOW) } else { day.clone() };
         match (&entry.code, entry.hours, linked) {
             (Some(code), _, _) => ws.write_string_with_format(row, col, code, &day.clone().set_bold().set_font_color(Color::RGB(CODE_FONT)))?,
             (None, hours, Some(text)) => {
@@ -328,9 +327,9 @@ fn write_employee(
                 };
                 // The writer turns an empty result into "0": a blank text keeps non-calculating viewers from showing zeros.
                 let result = Formula::new(text).set_result(hours.map_or_else(|| " ".to_string(), |h| h.to_string()));
-                ws.write_formula_with_format(row, col, result, &hours_fmt)?
+                ws.write_formula_with_format(row, col, result, &day)?
             }
-            (None, Some(h), None) => ws.write_number_with_format(row, col, h, &hours_fmt)?,
+            (None, Some(h), None) => ws.write_number_with_format(row, col, h, &day)?,
             (None, None, None) => ws.write_blank(row, col, &day)?,
         };
         match entry.night_hours {
@@ -338,11 +337,14 @@ fn write_employee(
             None => ws.write_blank(row + 1, col, &day)?,
         };
         let time_fmt = day.clone().set_num_format("h:mm");
+        // A start or end time read from the tachograph is yellow; those of Categoria B (after them) keep the colour of the day.
+        let tachograph_time_fmt = st.fill(YELLOW).set_num_format("h:mm");
         for k in 0..times {
             let r = row + TOP_ROWS + k as RowNum;
             let value = entry.intervals.get(k / 2).map(|iv| if k % 2 == 0 { iv.start } else { iv.end });
+            let fmt = if k / 2 < entry.tachograph_intervals { &tachograph_time_fmt } else { &time_fmt };
             match value {
-                Some(min) => ws.write_number_with_format(r, col, min.rem_euclid(DAY) as f64 / DAY as f64, &time_fmt)?,
+                Some(min) => ws.write_number_with_format(r, col, min.rem_euclid(DAY) as f64 / DAY as f64, fmt)?,
                 None => ws.write_blank(r, col, &time_fmt)?,
             };
             // A remark about this very time (e.g. "an hour was added here: it was 12:00, now 11:00") sits on its cell.

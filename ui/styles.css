@@ -488,6 +488,7 @@ td.sum.night, td.sum.leave, td.sum.absences, td.sum.overtime { background: #fafb
 .badge.bus { background: #dcf3e2; color: #166534; }
 .badge.passenger { background: #fdebd2; color: #92400e; }
 .badge.transfer { background: #d9eef2; color: #0b5360; }
+.badge.tachograph { background: #fff3a3; color: #6b5800; }
 .move-ctl { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .move-ctl .btn { padding: 1px 7px; font-size: 11px; white-space: nowrap; }
 .moved-note { display: block; color: var(--manual, #b45309); font-weight: 600; }
