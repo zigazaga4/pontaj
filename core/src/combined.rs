@@ -22,7 +22,7 @@ use crate::calendar;
 use crate::catb::{self, excel::Book};
 use crate::excel::{build_audit, pontaj_sheet, xlsx_err};
 use crate::settings::Settings;
-use crate::rules::compute_totals;
+use crate::rules::{card_intervals as real_periods, compute_totals};
 use crate::timesheet::{self, display_name, find_person, DayEntry, Employee, Group, TimeNote, Timesheet};
 use crate::{Error, Result};
 
@@ -126,6 +126,15 @@ fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 /// A code of the tachograph stays; one of Categoria B (a leave) only counts on a day with no tachograph hours.
 fn day_of_both(tachograph: &DayEntry, catb: &DayEntry) -> DayEntry {
     let mut day = tachograph.clone();
+    // Next to the trips of Categoria B, the two slots with a break the pontaj splits a tachograph day into would read as a drive
+    // there and another one back with the Sprinter. On such a day the times are the card's real periods (one drive is one
+    // period), unless the office typed them.
+    if !catb.intervals.is_empty() && !tachograph.intervals.is_empty() && !tachograph.card_intervals.is_empty() && tachograph.override_intervals.is_none() {
+        day.intervals = real_periods(&tachograph.card_intervals, 0, 2);
+        day.tachograph_intervals = day.intervals.len();
+        let kept = day.intervals.len();
+        day.time_notes.retain(|note| note.interval < kept);
+    }
     if day.code.is_none() {
         match (tachograph.hours, &catb.code) {
             (None, Some(code)) => day.code = Some(code.clone()),
@@ -286,6 +295,34 @@ mod tests {
         assert_eq!(names, ["BALTA IONEL-STEFAN"], "one row, with the whole name of the card");
         assert_eq!(assembled.catb_at[0], Some(0));
         assert!(assembled.sheet.warnings.iter().any(|w| w.contains("BALTA IONEL-STEFAN") && w.contains("BALTA STEFAN")), "{:?}", assembled.sheet.warnings);
+    }
+
+    #[test]
+    fn one_drive_on_the_card_next_to_a_trip_of_categoria_b_is_one_time_and_not_a_way_there_and_back() {
+        use crate::timesheet::Interval;
+        let settings = settings();
+        // Balta on Wednesday 4 November: the Sprinter to Otopeni on the card 14:28–18:32 (3 hours, which the pontaj splits into
+        // 14:30–16:00 and 17:00–18:30), then the Vito back on Categoria B at 20:30. Thursday 5: the card only.
+        let mut tachograph = people(&["Balta Ionel-Stefan"], Group::Tachograph, 2026, 11, &settings);
+        let split = vec![Interval { start: 870, end: 960 }, Interval { start: 1020, end: 1110 }];
+        for at in [3, 4] {
+            let day = &mut tachograph.employees[0].days[at];
+            (day.card_intervals, day.intervals, day.hours, day.override_intervals) = (vec![Interval { start: 868, end: 1112 }], split.clone(), Some(3.0), None);
+        }
+        let body = r#"{"data":[{"driver_id":7,"driver_name":"BALTA STEFAN","trip":{"type":"eco","id":"eco-9"},"route":{"from":"Aeroport Otopeni Bucuresti","to":"Constanta"},"departure":"2026-11-04 20:30","duration_minutes":240}]}"#;
+        let sheet = catb::apply_download(None, 2026, 11, &catb::api::parse_rows(body).unwrap(), "x", &settings);
+        let parts = Parts { year: 2026, month: 11, tachograph: Some(&tachograph), catb: Some(&sheet), staff: Vec::new() };
+        let book = Book::new(&sheet, &settings);
+        let own = book.timesheet(&settings).employees[0].days[3].intervals.clone();
+        assert!(!own.is_empty());
+        let assembled = assemble(&parts, &settings, Some(&book));
+        let balta = &assembled.sheet.employees[0];
+        let wednesday = &balta.days[3];
+        assert_eq!(wednesday.intervals[0], Interval { start: 868, end: 1112 }, "the drive of the card, as one time");
+        assert_eq!(wednesday.intervals[1..], own[..], "then the trip of Categoria B, and nothing else");
+        assert_eq!(wednesday.tachograph_intervals, 1, "one yellow time");
+        assert_eq!(wednesday.hours, Some(3.0 + book.timesheet(&settings).employees[0].days[3].hours.unwrap_or(0.0)), "the hours stay those of the card and of the trip");
+        assert_eq!(balta.days[4].intervals, split, "a day with the card only keeps the times of the pontaj, like everybody on the tachograph");
     }
 
     #[test]
