@@ -22,8 +22,8 @@ use crate::calendar;
 use crate::catb::{self, excel::Book};
 use crate::excel::{build_audit, pontaj_sheet, xlsx_err};
 use crate::settings::Settings;
-use crate::rules::{card_intervals as real_periods, compute_totals};
-use crate::timesheet::{self, display_name, find_person, DayEntry, Employee, Group, TimeNote, Timesheet};
+use crate::rules::compute_totals;
+use crate::timesheet::{self, display_name, find_person, DayEntry, Employee, Group, Interval, TimeNote, Timesheet};
 use crate::{Error, Result};
 
 /// What goes into the file of a month.
@@ -127,13 +127,16 @@ fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 fn day_of_both(tachograph: &DayEntry, catb: &DayEntry) -> DayEntry {
     let mut day = tachograph.clone();
     // Next to the trips of Categoria B, the two slots with a break the pontaj splits a tachograph day into would read as a drive
-    // there and another one back with the Sprinter. On such a day the times are the card's real periods (one drive is one
-    // period), unless the office typed them.
-    if !catb.intervals.is_empty() && !tachograph.intervals.is_empty() && !tachograph.card_intervals.is_empty() && tachograph.override_intervals.is_none() {
-        day.intervals = real_periods(&tachograph.card_intervals, 0, 2);
-        day.tachograph_intervals = day.intervals.len();
-        let kept = day.intervals.len();
-        day.time_notes.retain(|note| note.interval < kept);
+    // there and another one back with the Sprinter. When the card shows one drive, it is one time: from where the pontaj starts
+    // it, as long as the hours the tachograph counts (the whole span of the card would add hours the day does not have). Times
+    // the office typed stay.
+    let one_drive = tachograph.card_intervals.len() == 1 && tachograph.intervals.len() > 1;
+    if one_drive && !catb.intervals.is_empty() && tachograph.override_intervals.is_none() {
+        let start = tachograph.intervals.iter().map(|i| i.start).min().unwrap_or_default();
+        let minutes: i32 = tachograph.intervals.iter().map(|i| i.end - i.start).sum();
+        day.intervals = vec![Interval { start, end: start + minutes }];
+        day.tachograph_intervals = 1;
+        day.time_notes.retain(|note| note.interval < 1);
     }
     if day.code.is_none() {
         match (tachograph.hours, &catb.code) {
@@ -145,7 +148,7 @@ fn day_of_both(tachograph: &DayEntry, catb: &DayEntry) -> DayEntry {
         }
     }
     day.night_hours = sum(tachograph.night_hours, catb.night_hours);
-    let before = tachograph.intervals.len();
+    let before = day.intervals.len();
     day.intervals.extend(catb.intervals.iter().cloned());
     day.time_notes.extend(catb.time_notes.iter().map(|note| TimeNote { interval: note.interval + before, ..note.clone() }));
     day
@@ -298,10 +301,48 @@ mod tests {
     }
 
     #[test]
-    fn one_drive_on_the_card_next_to_a_trip_of_categoria_b_is_one_time_and_not_a_way_there_and_back() {
-        use crate::timesheet::Interval;
+    fn in_the_file_the_times_of_balta_on_4_november_add_up_to_the_hours_of_the_day() {
+        use calamine::{open_workbook, Data, Reader, Xlsx};
         let settings = settings();
-        // Balta on Wednesday 4 November: the Sprinter to Otopeni on the card 14:28–18:32 (3 hours, which the pontaj splits into
+        // The card: the Sprinter to Otopeni on 4 November, 14:28–18:32 with breaks, 3 hours counted (14:30–16:00, 17:00–18:30).
+        let mut tachograph = people(&["Balta Ionel-Stefan"], Group::Tachograph, 2026, 11, &settings);
+        for day in tachograph.employees[0].days.iter_mut() {
+            *day = DayEntry { day: day.day, ..Default::default() };
+        }
+        let day = &mut tachograph.employees[0].days[3];
+        (day.card_intervals, day.intervals, day.hours, day.worked_min) = (vec![Interval { start: 868, end: 1112 }], vec![Interval { start: 870, end: 960 }, Interval { start: 1020, end: 1110 }], Some(3.0), 196);
+        // Categoria B: 3 November there and back, 4 November the Vito back from Otopeni at 20:30.
+        let body = r#"{"data":[
+            {"driver_id":7,"driver_name":"BALTA STEFAN","trip":{"type":"eco","id":"eco-1"},"route":{"from":"Constanta","to":"Aeroport Otopeni Bucuresti"},"departure":"2026-11-03 02:00","duration_minutes":180},
+            {"driver_id":7,"driver_name":"BALTA STEFAN","trip":{"type":"eco","id":"eco-2"},"route":{"from":"Aeroport Otopeni Bucuresti","to":"Constanta"},"departure":"2026-11-03 08:00","duration_minutes":180},
+            {"driver_id":7,"driver_name":"BALTA STEFAN","trip":{"type":"eco","id":"eco-3"},"route":{"from":"Aeroport Otopeni Bucuresti","to":"Constanta"},"departure":"2026-11-04 20:30","duration_minutes":240}
+        ]}"#;
+        let mut sheet = catb::apply_download(None, 2026, 11, &catb::api::parse_rows(body).unwrap(), "x", &settings);
+        catb::attach_tachograph(&mut sheet, &[&tachograph]);
+        catb::recompute(&mut sheet, &settings);
+        let parts = Parts { year: 2026, month: 11, tachograph: Some(&tachograph), catb: Some(&sheet), staff: Vec::new() };
+        let path = std::env::temp_dir().join(format!("pontaj-combined-balta-{}.xlsx", std::process::id()));
+        write_xlsx(&parts, &settings, &path).unwrap();
+        let mut book: Xlsx<_> = open_workbook(&path).unwrap();
+        let first = book.sheet_names()[0].clone();
+        let values = book.worksheet_range(&first).unwrap();
+        let (row, col) = (crate::excel::FIRST_DATA_ROW, u32::from(crate::excel::FIRST_DAY_COL) + 3);
+        let number = |r: u32| values.get_value((r, col)).and_then(|v| match v { Data::Float(v) => Some(*v), Data::Int(v) => Some(*v as f64), Data::DateTime(v) => Some(v.as_f64()), _ => None });
+        assert_eq!(number(row), Some(8.0), "3 hours of the card and 5 of Categoria B (the Vito and the hour added to it)");
+        let times: Vec<f64> = (0..8).map_while(|k| number(row + 2 + k)).collect();
+        assert_eq!(times.len(), 4, "two times: the Sprinter, then the Vito: {times:?}");
+        let minutes = |at: f64| (at * 1440.0).round() as i32;
+        let span = |from: f64, to: f64| (minutes(to) - minutes(from)).rem_euclid(1440);
+        assert_eq!((minutes(times[0]), minutes(times[1])), (870, 1050), "the Sprinter from 14:30, as long as the 3 hours counted");
+        assert_eq!((minutes(times[2]), minutes(times[3])), (1200, 60), "the Vito with the hour added: 20:00–01:00");
+        assert_eq!(span(times[0], times[1]) + span(times[2], times[3]), 8 * 60, "the times add up to the hours of the day");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn one_drive_on_the_card_next_to_a_trip_of_categoria_b_is_one_time_and_not_a_way_there_and_back() {
+        let settings = settings();
+        // Balta on Wednesday 4 November: the Sprinter to Otopeni on the card 14:28–18:32 (3 hours counted, which the pontaj splits into
         // 14:30–16:00 and 17:00–18:30), then the Vito back on Categoria B at 20:30. Thursday 5: the card only.
         let mut tachograph = people(&["Balta Ionel-Stefan"], Group::Tachograph, 2026, 11, &settings);
         let split = vec![Interval { start: 870, end: 960 }, Interval { start: 1020, end: 1110 }];
@@ -318,7 +359,7 @@ mod tests {
         let assembled = assemble(&parts, &settings, Some(&book));
         let balta = &assembled.sheet.employees[0];
         let wednesday = &balta.days[3];
-        assert_eq!(wednesday.intervals[0], Interval { start: 868, end: 1112 }, "the drive of the card, as one time");
+        assert_eq!(wednesday.intervals[0], Interval { start: 870, end: 1050 }, "the drive of the card as one time, from where the pontaj starts it and as long as the 3 hours");
         assert_eq!(wednesday.intervals[1..], own[..], "then the trip of Categoria B, and nothing else");
         assert_eq!(wednesday.tachograph_intervals, 1, "one yellow time");
         assert_eq!(wednesday.hours, Some(3.0 + book.timesheet(&settings).employees[0].days[3].hours.unwrap_or(0.0)), "the hours stay those of the card and of the trip");
