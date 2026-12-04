@@ -5,7 +5,7 @@ import { holdRow, rowIdOf } from "./anchor.js";
 import { createAutosave } from "./autosave.js";
 import { $, h, toast, busy } from "./dom.js";
 import { showDialog } from "./dialog.js";
-import { askNewTrip, chip, renderCatbDriver, resolveLeaveConflict } from "./catb_driver.js";
+import { askNewTrip, chip, NEW_HIRE_TITLE, renderCatbDriver, resolveLeaveConflict } from "./catb_driver.js";
 import { askLeaveConflicts, askLeaves } from "./leaves.js";
 import { flaggedWeeks } from "./catb_weeks.js";
 import { askReconcile } from "./catb_reconcile.js";
@@ -42,7 +42,7 @@ const untariffed = (driver) => driver.trips.filter((t) => !t.edit.removed && t.e
 export function createCatb({ getSettings, saveSettings }) {
   const today = new Date();
   const previous = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const state = { sheet: null, year: previous.getFullYear(), month: previous.getMonth() + 1, saved: [], driverId: null, filter: "", onlyIssues: false, loaded: false, refreshError: null };
+  const state = { sheet: null, year: previous.getFullYear(), month: previous.getMonth() + 1, saved: [], driverId: null, filter: "", onlyIssues: false, refreshError: null };
   let queue = Promise.resolve();
   let refreshing = false;
   let nextRefreshAt = 0;
@@ -262,9 +262,11 @@ export function createCatb({ getSettings, saveSettings }) {
     const adjusted = sum((d) => d.totals.adjustMin ?? 0);
     const weekIssues = sum(flaggedWeeks);
     const limits = getSettings().catb ?? {};
+    const newHires = drivers.filter((d) => d.newHire).length;
     box.replaceChildren(
       h("div", { class: "title" }, h("h2", {}, `${MONTHS[sheet.month - 1]} ${sheet.year}`), h("span", {}, "Categoria B · curse din API")),
       chip("Șoferi", drivers.length),
+      ...(newHires ? [chip("Angajați noi", newHires, { tone: "new", title: `${NEW_HIRE_TITLE}${sheet.knownBefore?.checkedAt ? ` Verificat la ${sheet.knownBefore.checkedAt}.` : ""}` })] : []),
       chip("Plafon lunar", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore, sărbătorile incluse` }),
       chip("Total ore", duration(sum((d) => d.totals.totalMin)), {
         title: "Orele din curse, cu timpul adăugat în orele de plecare și de sosire ale zilelor (o oră pe cursă regulată, fără ca o zi să treacă de 8 ore). Staționarea nu intră aici.",
@@ -315,7 +317,7 @@ export function createCatb({ getSettings, saveSettings }) {
         const own = limitText(limitOf(driverLimits(), d.id));
         return h("div", { class: "driver-row has-options" },
           h("button", { class: `driver ${d.id === state.driverId ? "active" : ""} ${d.totals.overMin > 0 ? "over" : ""}`, onclick: () => selectDriver(d.id) },
-            h("b", {}, d.name),
+            h("b", {}, d.name, d.newHire ? h("span", { class: "tag-new", title: NEW_HIRE_TITLE }, "nou") : null),
             h("small", {}, `${duration(d.totals.totalMin)} ore · ${d.totals.days} zile`,
               d.totals.overMin > 0 ? h("span", { class: "flag bad" }, ` · +${duration(d.totals.overMin)}`) : null,
               flags ? h("span", { class: `flag ${urgent(d) ? "bad" : "warn"}` }, ` · ⚠ ${flags}`) : null),
@@ -405,24 +407,63 @@ export function createCatb({ getSettings, saveSettings }) {
     renderDrivers();
   }
 
-  async function openMonth(year, month) {
+  /** `quiet`: opened at start-up behind another tab, so no overlay over what the office is looking at. */
+  async function openMonth(year, month, { quiet = false } = {}) {
     await flush();
     Object.assign(state, { year, month, sheet: null, driverId: null, refreshError: null });
     workRow = null;
     freshDriver = true;
     renderAll();
-    busy("Se deschide luna…");
+    if (!quiet) busy("Se deschide luna…");
     try {
       state.sheet = await api.catbOpen(year, month, getSettings());
       state.driverId = state.sheet?.drivers[0]?.id ?? null;
     } catch (err) {
       fail(err);
     } finally {
-      busy(null);
+      if (!quiet) busy(null);
     }
     renderAll();
     nextRefreshAt = 0;
     refreshQuietly(); // the saved month may be behind the API: look right away, without a word
+    checkNewcomers();
+  }
+
+  // ---- new employees ----
+
+  /** The months already checked since the app started: each is checked once per start. */
+  const checkedMonths = new Set();
+
+  /**
+   * Asks the API who drove in the three months before the month on screen; whoever of the month is not among them is a new
+   * employee (no norm this month, tagged in the file). Once per month and per start of the app; a failure (no internet) keeps
+   * the last answer saved with the month and tries again at the next opening or download.
+   */
+  async function checkNewcomers() {
+    const { year, month } = state;
+    const key = `${year}-${month}`;
+    if (!state.sheet || checkedMonths.has(key)) return;
+    checkedMonths.add(key);
+    let known;
+    try {
+      known = await api.catbKnownBefore(year, month, getSettings());
+    } catch {
+      checkedMonths.delete(key);
+      return;
+    }
+    queue = queue
+      .then(async () => {
+        if (state.year !== year || state.month !== month || !state.sheet) return;
+        const before = new Set(state.sheet.drivers.filter((d) => d.newHire).map((d) => d.id));
+        state.sheet = await api.catbRememberKnown(state.sheet, known, getSettings());
+        markDirty();
+        renderAll();
+        const fresh = state.sheet.drivers.filter((d) => d.newHire && !before.has(d.id));
+        if (fresh.length) {
+          toast(`${fresh.length === 1 ? "Angajat nou" : "Angajați noi"} în ${MONTHS[month - 1].toLowerCase()}: ${fresh.map((d) => d.name).join(", ")}. Nu au nicio cursă în cele 3 luni dinainte, așa că luna aceasta nu au normă.`, { kind: "info", timeout: 15000 });
+        }
+      })
+      .catch(fail);
   }
 
   // ---- the API ----
@@ -533,6 +574,7 @@ export function createCatb({ getSettings, saveSettings }) {
     try {
       const done = await syncMonth();
       if (!done) return;
+      checkNewcomers(); // a month downloaded for the first time is checked right away
       await flush();
       state.saved = await api.catbMonths();
       state.refreshError = null;
@@ -635,24 +677,37 @@ export function createCatb({ getSettings, saveSettings }) {
     await queue;
   }
 
+  /**
+   * Opens the last saved month once (at start-up, so that the check for new employees runs whichever tab is on screen). `quiet`:
+   * no overlay, the tab is behind another one.
+   */
+  let loading = null;
+  function load({ quiet = false } = {}) {
+    if (loading) return loading;
+    watchTyping();
+    setInterval(refreshIfDue, REFRESH_TICK_MS);
+    loading = (async () => {
+      try {
+        state.saved = await api.catbMonths();
+        const [year, month] = state.saved[0] ?? [state.year, state.month];
+        await openMonth(year, month, { quiet });
+      } catch (err) {
+        fail(err);
+        renderAll();
+      }
+    })();
+    return loading;
+  }
+
   async function show() {
     $("#catb").hidden = false;
     fillPlaces();
-    if (state.loaded) {
+    if (loading) {
+      await loading;
       renderAll();
       return refreshIfDue(); // back on the tab after a while: it may be due
     }
-    state.loaded = true;
-    watchTyping();
-    setInterval(refreshIfDue, REFRESH_TICK_MS);
-    try {
-      state.saved = await api.catbMonths();
-      const [year, month] = state.saved[0] ?? [state.year, state.month];
-      await openMonth(year, month);
-    } catch (err) {
-      fail(err);
-      renderAll();
-    }
+    return load();
   }
 
   function hide() {
@@ -663,5 +718,5 @@ export function createCatb({ getSettings, saveSettings }) {
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => (document.hidden ? flush() : refreshIfDue()));
 
-  return { show, hide, fetchMonth, confirmExport, settingsChanged, flush, month: () => ({ year: state.year, month: state.month }) };
+  return { show, hide, load, fetchMonth, confirmExport, settingsChanged, flush, month: () => ({ year: state.year, month: state.month }) };
 }

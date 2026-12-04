@@ -11,6 +11,7 @@ mod leaves;
 mod limits;
 mod merge;
 mod model;
+pub mod newcomers;
 mod overlap;
 mod places;
 mod pontaj;

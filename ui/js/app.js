@@ -520,6 +520,8 @@ async function init() {
   restored = startup.length > 0;
   const remembered = localStorage.getItem("pontaj.mode");
   setMode(startup.length || !MODES.includes(remembered) ? "pdf" : remembered);
+  // Categoria B opens its last month even behind another tab: the check for new employees runs once at every start.
+  catb.load({ quiet: true });
   if (startup.length) await loadFiles(startup);
   // At start nothing was edited yet and every month is saved on disk, so the app can restart whatever is open; later checks
   // only offer the update while something is open.

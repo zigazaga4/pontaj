@@ -220,6 +220,7 @@ pub fn employee(member: &StaffMember, year: i32, month: u32, plain_names: bool) 
         location: String::new(),
         group: member.group,
         norm_hours: None,
+        new_hire: false,
         activities: Vec::new(),
         applied_leaves: Vec::new(),
         days,

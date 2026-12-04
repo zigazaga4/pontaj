@@ -44,6 +44,8 @@ function pauseHint(pause) {
 /** Pauses whose optional fields (hours, note) were opened by hand although nothing was decided yet. */
 const opened = new Set();
 const NO_TARIFF = "fără tarif";
+/** Why a driver is tagged "nou" (`Driver.newHire`, see `catb::newcomers` in Rust). */
+export const NEW_HIRE_TITLE = "Angajat nou: nu are nicio cursă în cele 3 luni dinainte (verificat automat din API la pornirea aplicației). Luna aceasta nu are normă: nu i se cer ore și nu are ore nelucrate; în Excel e marcat „ANGAJAT NOU”.";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Changes to a driver (plain data; the caller recomputes in Rust afterwards)
@@ -690,9 +692,12 @@ export function renderCatbDriver(container, ctx) {
           tone: t.overMin > 0 ? "bad" : "",
           title: "Orele din curse, cu timpul adăugat în orele de plecare și de sosire ale zilei (o oră pe cursă regulată, fără ca o zi să treacă de 8 ore: Reguli → Categoria B). Staționarea nu intră aici.",
         }),
-        (driver.capMin ?? sheet.capMin) !== sheet.capMin
-          ? chip("Plafon propriu", duration(driver.capMin), { title: `Orele pe lună setate pentru ${driver.name} (⚙ Opțiuni). Plafonul general: ${duration(sheet.capMin)}.` })
-          : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
+        driver.newHire ? chip("Angajat nou", "fără normă", { tone: "new", title: NEW_HIRE_TITLE }) : null,
+        driver.capMin == null
+          ? null
+          : driver.capMin !== sheet.capMin
+            ? chip("Plafon propriu", duration(driver.capMin), { title: `Orele pe lună setate pentru ${driver.name} (⚙ Opțiuni). Plafonul general: ${duration(sheet.capMin)}.` })
+            : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
         t.overMin > 0 ? chip("Depășire", duration(t.overMin), { tone: "bad" }) : null,
         chip("Estimare plată", `~${lei(t.payTotal)} lei`, { title: `Curse ${lei(t.payLegs)} · exterioare ${lei(t.payExterior)} · staționare ${lei(t.payStation)}. Orientativ.` })),
       h("button", { class: "btn small", onclick: addTrip }, "＋ Adaugă cursă"),

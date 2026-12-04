@@ -3,10 +3,10 @@
 // (`catb.driverLimits`, one entry per driver id), so every month obeys it; Rust checks the weeks and the month against it.
 import { h, field } from "./dom.js";
 import { showDialog } from "./dialog.js";
-import { duration } from "./time.js";
+import { hoursText as hoursOf } from "./time.js";
 
 /** "40", "37,5", "37.5" or "37:30" hours → minutes; "" → null (the general rule); anything else → NaN. */
-export function parseHours(text) {
+export function parseLimitHours(text) {
   const value = String(text ?? "").trim();
   if (value === "") return null;
   const clock = value.match(/^(\d{1,3}):(\d{2})$/);
@@ -16,7 +16,7 @@ export function parseHours(text) {
 }
 
 /** Minutes → what the field shows: "40", "37:30". */
-const hoursText = (min) => (min % 60 ? duration(min) : String(min / 60));
+const hoursText = (min) => hoursOf(min / 60);
 
 /** The limits set for this driver, or null. */
 export const limitOf = (limits, id) => limits.find((limit) => limit.id === id) ?? null;
@@ -51,7 +51,7 @@ export function askDriverLimits(driver, limit, general) {
     field("Ore pe lună", month, `Plafonul lui lunar: orele din pontaj peste el apar ca depășire, cu zile propuse de scos. General luna aceasta: ${hoursText(general.monthMin)} ore (8 ore × ${general.weekdays} zile luni–vineri).`),
     error);
   const read = () => {
-    const values = { weekMaxMin: parseHours(week.value), monthMaxMin: parseHours(month.value) };
+    const values = { weekMaxMin: parseLimitHours(week.value), monthMaxMin: parseLimitHours(month.value) };
     if (Number.isNaN(values.weekMaxMin)) return error.replaceChildren("Orele pe săptămână nu sunt valide (ex. 40, 37,5 sau 37:30)."), undefined;
     if (Number.isNaN(values.monthMaxMin)) return error.replaceChildren("Orele pe lună nu sunt valide (ex. 120, 120,5 sau 120:30)."), undefined;
     if (values.weekMaxMin != null && values.weekMaxMin > 7 * 24 * 60) return error.replaceChildren("O săptămână are cel mult 168 de ore."), undefined;

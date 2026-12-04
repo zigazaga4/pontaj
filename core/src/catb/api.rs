@@ -201,6 +201,20 @@ fn accept(reply: Reply) -> Result<String> {
 
 /// Downloads the trips of a month, and those of the days around it, with one request. If the API refuses the wider
 /// range, only the month is asked for (and the answer says so).
+fn trips_url(cfg: &CatbSettings, from: NaiveDate, to: NaiveDate) -> String {
+    let base = cfg.api_base.trim().trim_end_matches('/');
+    format!("{base}/external/driver-trips?date_from={from}&date_to={to}")
+}
+
+/// Every trip from `from` to `to` (both included, at most 93 days), as the API gives them: no month, no neighbors.
+pub fn fetch_range(cfg: &CatbSettings, from: NaiveDate, to: NaiveDate) -> Result<Parsed> {
+    let key = cfg.effective_key();
+    if key.is_empty() {
+        return Err(Error::new("Această versiune a aplicației nu are cheia API încorporată. O poți trece în Reguli → Categoria B."));
+    }
+    parse_rows(&accept(call(&trips_url(cfg, from, to), key)?)?)
+}
+
 pub fn fetch_month(cfg: &CatbSettings, year: i32, month: u32) -> Result<Parsed> {
     fetch_month_with_key(cfg, cfg.effective_key(), year, month)
 }
@@ -211,8 +225,7 @@ fn fetch_month_with_key(cfg: &CatbSettings, key: &str, year: i32, month: u32) ->
     }
     let first = NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(|| Error::new("Luna aleasă nu este validă."))?;
     let last = first.with_day(days_in_month(year, month)).unwrap_or(first);
-    let base = cfg.api_base.trim().trim_end_matches('/');
-    let url = |from: NaiveDate, to: NaiveDate| format!("{base}/external/driver-trips?date_from={from}&date_to={to}");
+    let url = |from: NaiveDate, to: NaiveDate| trips_url(cfg, from, to);
 
     let wide = call(&url(first - chrono::Duration::days(DAYS_BEFORE), last + chrono::Duration::days(DAYS_AFTER)), key)?;
     if wide.status != 422 {

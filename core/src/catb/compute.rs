@@ -25,7 +25,7 @@ use chrono::{Datelike, NaiveDate};
 
 use super::config::CatbSettings;
 use super::model::*;
-use super::{cap, hidden, limits, places, tariffs, transfers, weeks};
+use super::{cap, hidden, limits, newcomers, places, tariffs, transfers, weeks};
 use crate::calendar;
 use crate::settings::Settings;
 use crate::time::{fmt_duration, round_hours};
@@ -38,6 +38,7 @@ pub fn recompute(sheet: &mut Sheet, settings: &Settings) {
     sheet.days = month_days(sheet.year, sheet.month);
     sheet.weekdays = calendar::weekdays_in_month(sheet.year, sheet.month);
     sheet.cap_min = monthly_cap_min(sheet.year, sheet.month, settings);
+    newcomers::mark(sheet);
     let (year, month) = (sheet.year, sheet.month);
     for driver in &mut sheet.drivers {
         recompute_driver(driver, year, month, settings);
@@ -67,12 +68,14 @@ pub fn recompute_driver(driver: &mut Driver, year: i32, month: u32, settings: &S
     assign_work_days(driver);
     driver.days = days(driver, year, month, settings);
     super::pontaj::mark_day_edges(driver);
-    let cap_min = limits::month_max_min(cfg, driver.id, monthly_cap_min(year, month, settings));
+    // A new employee has no norm in the month (unless the office set a ceiling for him): nothing is over and nothing is missing.
+    let general = (!driver.new_hire).then(|| monthly_cap_min(year, month, settings));
+    let cap_min = limits::month_max_min(cfg, driver.id, general);
     driver.cap_min = cap_min;
     driver.totals = totals(&driver.days, cap_min);
     driver.weeks = weeks::build(driver, year, month, limits::week_max_min(cfg, driver.id), cfg.week_min_free_days);
     driver.alerts = driver_alerts(driver, cap_min);
-    driver.proposals = cap::propose(driver, cap_min);
+    driver.proposals = cap_min.map_or_else(Vec::new, |cap_min| cap::propose(driver, cap_min));
 }
 
 pub(super) fn effective(trip: &Trip, cfg: &CatbSettings) -> Effective {
@@ -485,7 +488,7 @@ pub(super) fn is_leave_code(code: &str) -> bool {
     LEAVE_TYPES.iter().any(|(known, _)| *known == code)
 }
 
-fn totals(days: &[DayRow], cap_min: i32) -> Totals {
+fn totals(days: &[DayRow], cap_min: Option<i32>) -> Totals {
     let mut totals = Totals::default();
     for day in days.iter().filter(|d| !d.excluded) {
         totals.days += i32::from(day.trips > 0 || day.total_min > 0);
@@ -503,13 +506,20 @@ fn totals(days: &[DayRow], cap_min: i32) -> Totals {
             *totals.leave_days.entry(code.clone()).or_default() += 1;
         }
     }
-    totals.over_min = (totals.total_min - cap_min).max(0);
+    totals.over_min = cap_min.map_or(0, |cap_min| (totals.total_min - cap_min).max(0));
     totals
 }
 
-fn driver_alerts(driver: &Driver, cap_min: i32) -> Vec<Alert> {
+fn driver_alerts(driver: &Driver, cap_min: Option<i32>) -> Vec<Alert> {
     let mut alerts = Vec::new();
-    if driver.totals.over_min > 0 {
+    if driver.new_hire {
+        alerts.push(Alert::new(
+            "new_hire",
+            Level::Info,
+            "Angajat nou: nu are nicio cursă în cele 3 luni dinainte. Luna aceasta nu are normă (nu i se cer ore și nu are ore lipsă).".to_string(),
+        ));
+    }
+    if let Some(cap_min) = cap_min.filter(|_| driver.totals.over_min > 0) {
         alerts.push(Alert::new(
             "over_cap",
             Level::Alert,

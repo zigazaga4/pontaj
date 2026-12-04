@@ -189,14 +189,16 @@ fn employee(driver: &Driver, sheet: &Sheet, settings: &Settings) -> Employee {
         function: settings.default_function.clone(),
         location: String::new(),
         group: Group::CatB,
-        // His own monthly hours when the office set them (see `super::limits`), otherwise the ceiling of everybody.
-        norm_hours: Some(driver.cap_min / 60),
+        // His own monthly hours when the office set them (see `super::limits`), otherwise the ceiling of everybody; a new
+        // employee has no norm at all (see `super::newcomers`).
+        norm_hours: Some(driver.cap_min.unwrap_or(sheet.cap_min) / 60),
+        new_hire: driver.new_hire,
         activities: Vec::new(),
         applied_leaves: Vec::new(),
         days,
         totals: Totals::default(),
     };
-    employee.totals = compute_totals(&employee, driver.cap_min / 60, settings.hours_per_day);
+    employee.totals = compute_totals(&employee, driver.cap_min.unwrap_or(sheet.cap_min) / 60, settings.hours_per_day);
     employee
 }
 

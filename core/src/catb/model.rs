@@ -437,8 +437,12 @@ pub struct Driver {
     pub days: Vec<DayRow>,
     /// The weekly checks (time on trips, days without work), one per block of 7 days.
     pub weeks: Vec<Week>,
-    /// His monthly ceiling, in minutes: [`Sheet::cap_min`] unless the office set one for him (see [`super::limits`]).
-    pub cap_min: i32,
+    /// A new employee: he has no trip at all in the three months before this one (see [`super::newcomers`]). He has no norm
+    /// this month: nothing is missing and nothing is over.
+    pub new_hire: bool,
+    /// His monthly ceiling, in minutes: [`Sheet::cap_min`] unless the office set one for him (see [`super::limits`]); none for a
+    /// new employee without a ceiling of his own.
+    pub cap_min: Option<i32>,
     pub totals: Totals,
     pub alerts: Vec<Alert>,
     pub proposals: Vec<Proposal>,
@@ -462,4 +466,17 @@ pub struct Sheet {
     pub removed_drivers: Vec<Driver>,
     /// Remarks from the last download (trips that changed or disappeared in the API).
     pub notices: Vec<String>,
+    /// Who drove in the three months before this one, as the API said at the last check (see [`super::newcomers`]); `None` until
+    /// the first check: then nobody is taken for a new employee.
+    pub known_before: Option<KnownBefore>,
+}
+
+/// The answer of the check for new employees: the ids of the drivers with at least one trip from `from` to `to`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KnownBefore {
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub checked_at: String,
+    pub ids: Vec<i64>,
 }

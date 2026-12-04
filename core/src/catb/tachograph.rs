@@ -67,6 +67,7 @@ mod tests {
             location: String::new(),
             group: Group::Tachograph,
             norm_hours: None,
+            new_hire: false,
             activities: Vec::new(),
             applied_leaves: Vec::new(),
             days,

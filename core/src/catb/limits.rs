@@ -28,9 +28,9 @@ pub(super) fn week_max_min(cfg: &CatbSettings, id: i64) -> i32 {
     of(cfg, id).and_then(|limit| limit.week_max_min).unwrap_or(cfg.week_max_active_min).max(0)
 }
 
-/// The monthly ceiling of the driver: his own when it is set, otherwise `general`.
-pub(super) fn month_max_min(cfg: &CatbSettings, id: i64, general: i32) -> i32 {
-    of(cfg, id).and_then(|limit| limit.month_max_min).unwrap_or(general).max(0)
+/// The monthly ceiling of the driver: his own when it is set, otherwise `general` (none for a new employee).
+pub(super) fn month_max_min(cfg: &CatbSettings, id: i64, general: Option<i32>) -> Option<i32> {
+    of(cfg, id).and_then(|limit| limit.month_max_min).or(general).map(|min| min.max(0))
 }
 
 #[cfg(test)]
@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn without_limits_of_his_own_a_driver_follows_the_general_rule() {
         let d = driver(5, &settings(vec![]));
-        assert_eq!(d.cap_min, 176 * 60, "8 h × 22 Mon–Fri days of October 2026");
+        assert_eq!(d.cap_min, Some(176 * 60), "8 h × 22 Mon–Fri days of October 2026");
         assert_eq!(d.weeks[0].limit_active_min, 40 * 60);
         assert!(!d.weeks[0].too_long && d.totals.over_min == 0);
 
@@ -76,7 +76,7 @@ mod tests {
         let mut other = limit(Some(10), Some(20));
         other.id = 2;
         let d = driver(5, &settings(vec![other]));
-        assert_eq!((d.cap_min, d.weeks[0].limit_active_min), (176 * 60, 40 * 60));
+        assert_eq!((d.cap_min, d.weeks[0].limit_active_min), (Some(176 * 60), 40 * 60));
     }
 
     #[test]
@@ -87,7 +87,7 @@ mod tests {
         assert!(d.weeks[0].too_long);
         let text = &d.alerts.iter().find(|a| a.code == "week_hours").expect("a remark for the week").text;
         assert!(text.contains("40:00") && text.contains("30:00"), "{text}");
-        assert_eq!(d.cap_min, 176 * 60, "the month keeps the general ceiling");
+        assert_eq!(d.cap_min, Some(176 * 60), "the month keeps the general ceiling");
 
         // A higher limit of his own lets a week the general rule flags pass.
         let d = driver(6, &settings(vec![limit(Some(50), None)]));
@@ -99,7 +99,7 @@ mod tests {
     fn his_own_month_limit_is_his_ceiling() {
         // 15 days × 8 h = 120 h, under 176 h but over a ceiling of his own of 100 h.
         let d = driver(15, &settings(vec![limit(None, Some(100))]));
-        assert_eq!(d.cap_min, 100 * 60);
+        assert_eq!(d.cap_min, Some(100 * 60));
         assert_eq!(d.totals.over_min, 20 * 60);
         assert!(d.alerts.iter().any(|a| a.code == "over_cap" && a.text.contains("100:00")), "{:?}", d.alerts);
         assert!(!d.proposals.is_empty(), "days to take out are proposed against his ceiling");

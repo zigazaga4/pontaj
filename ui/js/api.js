@@ -34,6 +34,10 @@ export const api = {
   /** Puts the rows of `catbDownload` into `sheet` (the API's version replaces its data; the office's changes stay). */
   catbMerge: (sheet, parsed, year, month, settings) => invoke("catb_merge", { sheet, parsed, year, month, settings }),
   catbRecalculate: (sheet, settings) => invoke("catb_recalculate", { sheet, settings }),
+  /** New employees: who drove in the three months before the month, from the API (the network half). */
+  catbKnownBefore: (year, month, settings) => invoke("catb_known_before", { year, month, settings }),
+  /** Puts the answer of `catbKnownBefore` into `sheet` and recomputes it (the drivers not in it are new employees). */
+  catbRememberKnown: (sheet, known, settings) => invoke("catb_remember_known", { sheet, known, settings }),
   /** After an edit only that driver is sent and recomputed. */
   catbRecalculateDriver: (driver, year, month, settings) => invoke("catb_recalculate_driver", { driver, year, month, settings }),
   /** Moves the times of two overlapping trips so that they no longer overlap; resolves with { driver, summary }. */

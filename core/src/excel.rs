@@ -36,6 +36,11 @@ const WEEKEND_FILL: u32 = 0xC3D69B;
 const NOT_EMPLOYED_FILL: u32 = 0xA6A6A6;
 /// What is calculated, and the names of the tachograph drivers.
 const YELLOW: u32 = 0xFFFF00;
+/// The tag of a new employee ([`Employee::new_hire`]), under his job, and what the note on his name says.
+pub(crate) const NEW_HIRE_TAG: &str = "ANGAJAT NOU";
+const NEW_HIRE_LINE: &str = "\nANGAJAT NOU";
+const NEW_HIRE_NOTE: &str = "Angajat nou: nu are nicio cursă în cele 3 luni dinainte. Luna aceasta nu are normă: nu are ore nelucrate și nici ore suplimentare.";
+const NEW_HIRE_COLOR: u32 = 0x1D4ED8;
 /// The names of everybody whose hours are not on a tachograph (Categoria B, office, garage, city).
 const WHITE: u32 = 0xFFFFFF;
 /// The names of the truck drivers.
@@ -294,7 +299,16 @@ fn write_employee(
     ws.merge_range(row, 0, last, 0, "", &numbered)?;
     ws.write_number_with_format(row, 0, nr as f64, &numbered)?;
     ws.merge_range(row, 1, last, 1, &emp.name, &st.fill(name_fill(emp.group)).set_font_name("Arial").set_align(FormatAlign::Left).set_text_wrap())?;
-    ws.merge_range(row, 2, row + 1, 2, &emp.function, &st.base.clone().set_font_size(9).set_text_wrap())?;
+    let job = st.base.clone().set_font_size(9).set_text_wrap();
+    ws.merge_range(row, 2, row + 1, 2, &emp.function, &job)?;
+    if emp.new_hire {
+        // The tag under the job, and the reason on the name.
+        let tag = Format::new().set_font_size(9).set_bold().set_font_color(Color::RGB(NEW_HIRE_COLOR));
+        let plain = Format::new().set_font_size(9);
+        let lines: Vec<(&Format, &str)> = if emp.function.is_empty() { vec![(&tag, NEW_HIRE_TAG)] } else { vec![(&plain, emp.function.as_str()), (&tag, NEW_HIRE_LINE)] };
+        ws.write_rich_string_with_format(row, 2, &lines, &job)?;
+        ws.insert_note(row, 1, &Note::new(NEW_HIRE_NOTE).add_author_prefix(false).set_width(300).set_height(60))?;
+    }
     let label = st.base.clone().set_font_size(9).set_italic().set_align(FormatAlign::Left).set_text_wrap();
     for k in 0..times {
         let text = if k % 2 == 0 { "Ora începerii" } else { "Ora terminării" };
@@ -378,7 +392,8 @@ fn write_employee(
     let other_codes: Vec<String> = CODES.iter().enumerate().filter(|(i, (code, _))| *i != olp_idx && !is_leave(code)).map(|(i, _)| cell(row, cols.code(i))).collect();
     let other_absences = format!("SUM({})", other_codes.join(","));
 
-    let norm = emp.norm_hours.unwrap_or(sheet.norm_hours);
+    // A new employee has no norm: the hours he worked stand in for it, so nothing is missing and nothing is overtime.
+    let norm = if emp.new_hire { worked_ref.clone() } else { emp.norm_hours.unwrap_or(sheet.norm_hours).to_string() };
     let mut formulas: Vec<(ColNum, String, f64)> = vec![
         (cols.worked, format!("=SUM({hours_range})"), t.worked),
         (cols.night, format!("=SUM({night_range})"), t.night),
@@ -764,6 +779,7 @@ mod tests {
             location: String::new(),
             group: Group::default(),
             norm_hours: None,
+            new_hire: false,
             activities: Vec::new(),
             applied_leaves: Vec::new(),
             days: vec![DayEntry::default(); 3],

@@ -303,6 +303,10 @@ td.sum.night, td.sum.leave, td.sum.absences, td.sum.overtime { background: #fafb
 .chip.warn { border-color: #f5d38a; background: #fff7e6; }
 .chip.adjust { border-color: #f1d98d; background: #fff8e1; }
 .chip.adjust b { color: #7a5a00; }
+/* A new employee (no trip in the three months before): no norm this month. */
+.chip.new { border-color: #bfd3fb; background: #eef4ff; }
+.chip.new b { color: #1d4ed8; }
+.tag-new { margin-left: 6px; padding: 0 6px; border-radius: 99px; background: #dbe7ff; color: #1d4ed8; font-size: 10.5px; font-weight: 700; text-transform: uppercase; vertical-align: 1px; }
 .chip.clickable { cursor: pointer; }
 .chip.clickable:hover { border-color: #b8c2d6; }
 .driver-filter { padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; width: 100%; }

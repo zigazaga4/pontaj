@@ -283,7 +283,8 @@ pub(crate) fn compute_totals(employee: &Employee, norm: i32, hours_per_day: i32)
     let worked = employee.days.iter().filter_map(|d| d.hours).sum::<f64>() + 0.0;
     let card_min = employee.days.iter().filter(|d| d.hours.is_some()).map(|d| d.worked_min).sum::<i32>();
     let night = employee.days.iter().filter_map(|d| d.night_hours).sum::<f64>() + 0.0;
-    let norm = f64::from(norm);
+    // A new employee has no norm: what he worked is all that was asked of him.
+    let norm = if employee.new_hire { worked } else { f64::from(norm) };
     let not_worked = (norm - worked).max(0.0);
     let mut code_hours: Vec<f64> = CODES
         .iter()

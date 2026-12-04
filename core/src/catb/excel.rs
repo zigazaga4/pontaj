@@ -21,7 +21,7 @@ use super::config::CatbSettings;
 use super::model::*;
 use super::compute::{is_station, NO_TARIFF};
 use crate::calendar::{month_name, weekday_short};
-use crate::excel::{cell, excel_date, range, xlsx_err, Styles, OFF_FILL, TOTAL_FILL};
+use crate::excel::{cell, excel_date, range, xlsx_err, Styles, NEW_HIRE_TAG, OFF_FILL, TOTAL_FILL};
 use crate::settings::Settings;
 use crate::time::{fmt_duration, DAY};
 use crate::{Error, Result};
@@ -255,8 +255,30 @@ const PIECES: [(&str, &str, &str); 8] = [
     ("excursion_done", "excursie în tahograf", "excursii în tahograf"),
 ];
 
+/// What a new employee has in place of the ceiling, in the cells and in the remarks.
+
+/// The ceiling of the driver and how much he is over it (a formula over his total). A new employee without a ceiling of his own
+/// has the tag in its place and nothing over.
+fn write_ceiling(ws: &mut Worksheet, driver: &Driver, total: (RowNum, ColNum), cap: (RowNum, ColNum), over: (RowNum, ColNum), cap_fmt: &Format, over_fmt: &Format) -> Done {
+    match driver.cap_min {
+        Some(cap_min) => {
+            ws.write_number_with_format(cap.0, cap.1, time_value(cap_min), cap_fmt)?;
+            let value = formula(format!("=MAX(0,{}-{})", cell(total.0, total.1), cell(cap.0, cap.1)), time_value(driver.totals.over_min));
+            ws.write_formula_with_format(over.0, over.1, value, over_fmt)?;
+        }
+        None => {
+            ws.write_string_with_format(cap.0, cap.1, NEW_HIRE_TAG, &cap_fmt.clone().set_bold().set_font_color(Color::RGB(0x1D4ED8)))?;
+            ws.write_number_with_format(over.0, over.1, 0.0, over_fmt)?;
+        }
+    }
+    Ok(())
+}
+
 fn warning_summary(driver: &Driver) -> String {
     let mut parts: Vec<String> = Vec::new();
+    if driver.new_hire {
+        parts.push("angajat nou: fără normă luna aceasta".to_string());
+    }
     if driver.totals.over_min > 0 {
         parts.push(format!("peste plafon cu {}", fmt_duration(driver.totals.over_min)));
     }
@@ -390,9 +412,7 @@ fn summary(ws: &mut Worksheet, sheet: &Sheet, settings: &Settings, blocks: &[Opt
         }
         // The hours: time on the trips and time added; the waiting between them is not work time.
         ws.write_formula_with_format(row, S_TOTAL, formula(format!("={}+{}", cell(row, S_TRIPS), cell(row, S_FILL)), time_value(t.total_min)), &time)?;
-        ws.write_number_with_format(row, S_CAP, time_value(driver.cap_min), &time)?;
-        let over = formula(format!("=MAX(0,{}-{})", cell(row, S_TOTAL), cell(row, S_CAP)), time_value(t.over_min));
-        ws.write_formula_with_format(row, S_OVER, over, if t.over_min > 0 { &bad } else { &time })?;
+        write_ceiling(ws, driver, (row, S_TOTAL), (row, S_CAP), (row, S_OVER), &time, if t.over_min > 0 { &bad } else { &time })?;
         ws.write_string_with_format(row, S_LEAVE, leave_summary(t), &left_wrap)?;
         ws.write_string_with_format(row, S_WARNINGS, warning_summary(driver), &left_wrap)?;
         if cfg.show_money {
@@ -566,9 +586,7 @@ fn grid(ws: &mut Worksheet, sheet: &Sheet, blocks: &[Option<DetailBlock>]) -> Do
             let fmt = if i as RowNum == GRID_WAITING_ROW { info_style(&strong) } else { strong.clone() };
             ws.write_formula_with_format(r, total_col, formula(format!("=SUM({})", range(r, GRID_FIRST_DAY, last_day)), time_value(minutes)), &fmt)?;
         }
-        ws.write_number_with_format(bottom, cap_col, time_value(driver.cap_min), &st.base.clone().set_num_format(TIME))?;
-        let over = formula(format!("=MAX(0,{}-{})", cell(bottom, total_col), cell(bottom, cap_col)), time_value(t.over_min));
-        ws.write_formula_with_format(bottom, over_col, over, if t.over_min > 0 { &bad } else { &strong })?;
+        write_ceiling(ws, driver, (bottom, total_col), (bottom, cap_col), (bottom, over_col), &st.base.clone().set_num_format(TIME), if t.over_min > 0 { &bad } else { &strong })?;
         for r in 0..GRID_ROWS - 1 {
             ws.write_blank(top + r, cap_col, &st.base)?;
             ws.write_blank(top + r, over_col, &st.base)?;
@@ -1247,8 +1265,8 @@ mod tests {
         );
         let mut sheet = sheet;
         super::super::recompute(&mut sheet, &settings);
-        let ceilings: Vec<(i64, i32)> = sheet.drivers.iter().map(|d| (d.id, d.cap_min)).collect();
-        assert!(ceilings.contains(&(first.id, 120 * 60)) && ceilings.contains(&(second.id, sheet.cap_min)), "{ceilings:?}");
+        let ceilings: Vec<(i64, Option<i32>)> = sheet.drivers.iter().map(|d| (d.id, d.cap_min)).collect();
+        assert!(ceilings.contains(&(first.id, Some(120 * 60))) && ceilings.contains(&(second.id, Some(sheet.cap_min))), "{ceilings:?}");
         assert!(own_limits(&sheet, &Settings::default().catb).is_empty());
         let dir = std::env::temp_dir().join(format!("pontaj-catb-limits-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

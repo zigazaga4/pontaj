@@ -228,6 +228,21 @@ async fn catb_download(year: i32, month: u32, settings: Settings) -> CmdResult<c
     blocking(move || catb::api::fetch_month(&settings.catb, year, month).map_err(|e| e.to_string())).await
 }
 
+/// The check for new employees: who drove in the three months before the month (see `catb::newcomers`). The screen puts the
+/// answer into the open sheet and recomputes it.
+#[tauri::command]
+async fn catb_known_before(year: i32, month: u32, settings: Settings) -> CmdResult<catb::KnownBefore> {
+    blocking(move || catb::newcomers::check(&settings.catb, year, month).map_err(|e| e.to_string())).await
+}
+
+/// Puts the answer of `catb_known_before` into the sheet (only when it is for this very month) and recomputes it.
+#[tauri::command]
+async fn catb_remember_known(mut sheet: catb::Sheet, known: catb::KnownBefore, settings: Settings) -> catb::Sheet {
+    catb::newcomers::remember(&mut sheet, known);
+    catb::recompute(&mut sheet, &settings);
+    sheet
+}
+
 /// The other half: puts rows from `catb_download` into the open sheet (nothing is saved here; the screen saves).
 #[tauri::command]
 async fn catb_merge(app: AppHandle, sheet: Option<catb::Sheet>, parsed: catb::api::Parsed, year: i32, month: u32, settings: Settings) -> CmdResult<catb::Sheet> {
@@ -380,6 +395,8 @@ pub fn run() {
             catb_months,
             catb_open,
             catb_download,
+            catb_known_before,
+            catb_remember_known,
             catb_merge,
             catb_recalculate,
             catb_recalculate_driver,

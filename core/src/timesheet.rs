@@ -106,6 +106,10 @@ pub struct Employee {
     /// The norm of this person when it is not the month's (Categoria B has a ceiling of its own); `None` = the sheet's.
     #[serde(default)]
     pub norm_hours: Option<i32>,
+    /// A new employee (Categoria B: no trip in the three months before): no norm this month, so no hours missing and no
+    /// overtime; the file says he is new.
+    #[serde(default)]
+    pub new_hire: bool,
     /// The rows read from the report(s); editing them re-derives every day.
     #[serde(default)]
     pub activities: Vec<Segment>,
@@ -317,6 +321,7 @@ pub fn build(reports: Vec<DriverReport>, settings: &Settings) -> Option<Timeshee
                 location: report.location,
                 group: Group::default(),
                 norm_hours: None,
+                new_hire: false,
                 activities: report.segments,
                 applied_leaves: Vec::new(),
                 days: (1..=n_days).map(|day| DayEntry { day, ..Default::default() }).collect(),
