@@ -65,7 +65,12 @@ pub fn working_days(year: i32, month: u32) -> u32 {
 
 /// Mon–Fri days of the month, legal holidays included. A driver's monthly hours must stay within 8 h × this.
 pub fn weekdays_in_month(year: i32, month: u32) -> u32 {
-    (1..=days_in_month(year, month))
+    weekdays_from(year, month, 1)
+}
+
+/// Mon–Fri days of the month from `first_day` to its end, legal holidays included (0 when `first_day` is past the end).
+pub fn weekdays_from(year: i32, month: u32, first_day: u32) -> u32 {
+    (first_day.max(1)..=days_in_month(year, month))
         .filter_map(|d| NaiveDate::from_ymd_opt(year, month, d))
         .filter(|date| !is_weekend(*date))
         .count() as u32

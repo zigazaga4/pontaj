@@ -5,7 +5,7 @@ import { h } from "./dom.js";
 import { showDialog } from "./dialog.js";
 import { LEAVE_TYPES, boundInput } from "./table.js";
 import { flaggedWeeks, weeksBody } from "./catb_weeks.js";
-import { duration, formatWhen, hhmm, hoursText, isoAt, isoClock, isoDate, lei, parseHm, parseHours, shortDate, signed, spanText, weekdayName } from "./time.js";
+import { duration, formatWhen, hhmm, hoursText, isoAt, isoClock, isoDate, lei, longDate, parseHm, parseHours, shortDate, signed, spanText, weekdayName } from "./time.js";
 
 export const KIND_LABELS = { eco: "Eco", private: "Privată", vip: "VIP", bus: "Autocar", passenger: "Pasager", transfer: "Deplasare", tachograph: "Tahograf" };
 const TACHOGRAPH_HINT = "Drumul dintre două curse este pe tahograf (de exemplu cu un Sprinter, categoria D), cu orele de pe card: de aceea aplicația nu a mai adăugat o deplasare. Se pontează din tahograf, aici nu se numără. Apare singur când raportul de tahograf al lunii este în aplicație.";
@@ -45,7 +45,7 @@ function pauseHint(pause) {
 const opened = new Set();
 const NO_TARIFF = "fără tarif";
 /** Why a driver is tagged "nou" (`Driver.newHire`, see `catb::newcomers` in Rust). */
-export const NEW_HIRE_TITLE = "Angajat nou: nu are nicio cursă în cele 3 luni dinainte (verificat automat din API la pornirea aplicației). Luna aceasta nu are normă: nu i se cer ore și nu are ore nelucrate; în Excel e marcat „ANGAJAT NOU”.";
+export const NEW_HIRE_TITLE = "Angajat nou: nu are nicio cursă în cele 3 luni dinainte (verificat automat din API la pornirea aplicației). Norma lunii se socotește de la data la care a început să lucreze (prima zi cu curse): 8 ore × zilele luni–vineri de atunci până la sfârșitul lunii; zilele dinainte nu sunt ale lui. În Excel e marcat „ANGAJAT NOU”.";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Changes to a driver (plain data; the caller recomputes in Rust afterwards)
@@ -692,12 +692,14 @@ export function renderCatbDriver(container, ctx) {
           tone: t.overMin > 0 ? "bad" : "",
           title: "Orele din curse, cu timpul adăugat în orele de plecare și de sosire ale zilei (o oră pe cursă regulată, fără ca o zi să treacă de 8 ore: Reguli → Categoria B). Staționarea nu intră aici.",
         }),
-        driver.newHire ? chip("Angajat nou", "fără normă", { tone: "new", title: NEW_HIRE_TITLE }) : null,
+        driver.newHire ? chip("Angajat nou", driver.started ? `din ${longDate(driver.started)}` : "", { tone: "new", title: NEW_HIRE_TITLE }) : null,
         driver.capMin == null
           ? null
-          : driver.capMin !== sheet.capMin
-            ? chip("Plafon propriu", duration(driver.capMin), { title: `Orele pe lună setate pentru ${driver.name} (⚙ Opțiuni). Plafonul general: ${duration(sheet.capMin)}.` })
-            : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
+          : driver.newHire && driver.capMin !== sheet.capMin
+            ? chip("Normă de la angajare", duration(driver.capMin), { title: `${NEW_HIRE_TITLE} Plafonul general: ${duration(sheet.capMin)}. Orele pe lună setate în ⚙ Opțiuni au întâietate.` })
+            : driver.capMin !== sheet.capMin
+              ? chip("Plafon propriu", duration(driver.capMin), { title: `Orele pe lună setate pentru ${driver.name} (⚙ Opțiuni). Plafonul general: ${duration(sheet.capMin)}.` })
+              : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
         t.overMin > 0 ? chip("Depășire", duration(t.overMin), { tone: "bad" }) : null,
         chip("Estimare plată", `~${lei(t.payTotal)} lei`, { title: `Curse ${lei(t.payLegs)} · exterioare ${lei(t.payExterior)} · staționare ${lei(t.payStation)}. Orientativ.` })),
       h("button", { class: "btn small", onclick: addTrip }, "＋ Adaugă cursă"),

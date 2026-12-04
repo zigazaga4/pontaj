@@ -1,6 +1,7 @@
 //! New employees. Once each time the app starts, the trips of the three whole months before the month on screen are asked from
 //! the API (all of them, category D included: whoever drove anything for the firm is not new); a driver of the month with no trip
-//! at all in those months is a new employee. He has no norm in the month: the pontaj does not show hours he should have worked.
+//! at all in those months is a new employee. His norm in the month counts from the day he started (the first day he worked):
+//! 8 h × the Mon–Fri days from it to the end of the month; the days before it are not his (grey in the pontaj).
 //! The answer is kept with the month ([`Sheet::known_before`]), so a later start without internet still knows; before the first
 //! check nobody is new.
 
@@ -98,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_without_trips_in_the_three_months_before_is_new_and_has_no_norm() {
+    fn a_driver_without_trips_in_the_three_months_before_is_new_and_has_the_norm_from_his_start() {
         let mut sheet = november(rows_of_the_month());
         assert!(sheet.drivers.iter().all(|d| !d.new_hire && d.cap_min == Some(sheet.cap_min)), "before the first check nobody is new");
 
@@ -118,22 +119,27 @@ mod tests {
         let nou = sheet.drivers.iter().find(|d| d.id == 2).unwrap();
         assert!(!vechi.new_hire && vechi.cap_min == Some(sheet.cap_min));
         assert!(nou.new_hire);
-        assert_eq!(nou.cap_min, None, "no ceiling: he did not have to work the month");
+        assert_eq!(vechi.started, None);
+        // He started on Tuesday 17 November: 17–20, 23–27 and 30 are 10 days Monday–Friday, 8 hours each.
+        assert_eq!(nou.started, Some(day(2026, 11, 17)));
+        assert_eq!(nou.cap_min, Some(10 * 8 * 60), "the ceiling of the days from his start");
         assert_eq!(nou.totals.over_min, 0);
-        assert!(nou.proposals.is_empty());
+        assert!(nou.alerts.iter().any(|a| a.code == "new_hire" && a.text.contains("17.11.2026")));
 
-        // In the pontaj he has no hours missing and no overtime, whatever he worked.
+        // In the pontaj his norm is that of the days from his start, and the days before are not his.
         let timesheet = super::super::pontaj::to_timesheet(&sheet, &Settings::default());
         let employee = timesheet.employees.iter().find(|e| e.name.to_lowercase().contains("nou")).unwrap();
         assert!(employee.new_hire);
-        assert_eq!((employee.totals.not_worked, employee.totals.overtime), (0.0, 0.0));
+        assert_eq!(employee.norm_hours, Some(80));
+        assert_eq!(employee.days.iter().filter(|d| d.not_employed).map(|d| d.day).collect::<Vec<_>>(), (1..=16).collect::<Vec<_>>());
         assert!(employee.totals.worked > 0.0);
+        assert_eq!(employee.totals.not_worked, 80.0 - employee.totals.worked, "only the hours of the days from his start are asked");
         let old = timesheet.employees.iter().find(|e| e.name.to_lowercase().contains("vechi")).unwrap();
         assert!(!old.new_hire && old.totals.not_worked > 100.0, "the others keep the norm of the month");
     }
 
     #[test]
-    fn the_excel_file_tags_the_new_employee_and_asks_no_hours_of_him() {
+    fn the_excel_file_tags_the_new_employee_and_asks_the_hours_from_his_start() {
         use calamine::{open_workbook, Data, Reader, Xlsx};
         let mut sheet = november(rows_of_the_month());
         let (from, to) = window(2026, 11).unwrap();
@@ -146,12 +152,16 @@ mod tests {
         let mut book: Xlsx<_> = open_workbook(&path).unwrap();
         let texts = |range: &calamine::Range<Data>| range.rows().flat_map(|r| r.iter()).filter_map(|c| if let Data::String(s) = c { Some(s.clone()) } else { None }).collect::<Vec<_>>();
         let mut tagged = 0;
+        let mut from_start = 0;
         for name in book.sheet_names() {
             let range = book.worksheet_range(&name).unwrap();
-            tagged += texts(&range).iter().filter(|t| t.contains("ANGAJAT NOU") || t.contains("angajat nou")).count();
+            let texts = texts(&range);
+            tagged += texts.iter().filter(|t| t.contains("ANGAJAT NOU") || t.contains("angajat nou")).count();
+            from_start += texts.iter().filter(|t| t.contains("angajat nou din 17.11.2026: normă de la data începerii (80:00)")).count();
         }
         std::fs::remove_dir_all(&dir).ok();
-        assert!(tagged >= 3, "the pontaj, the summary's ceiling and its remarks say it: {tagged}");
+        assert!(tagged >= 2, "the pontaj and the summary's remarks say it: {tagged}");
+        assert!(from_start >= 1, "the remarks give his start and his norm");
     }
 
     #[test]

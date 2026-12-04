@@ -106,8 +106,8 @@ pub struct Employee {
     /// The norm of this person when it is not the month's (Categoria B has a ceiling of its own); `None` = the sheet's.
     #[serde(default)]
     pub norm_hours: Option<i32>,
-    /// A new employee (Categoria B: no trip in the three months before): no norm this month, so no hours missing and no
-    /// overtime; the file says he is new.
+    /// A new employee (Categoria B: no trip in the three months before): his norm (`norm_hours`) counts from the day he
+    /// started and the days before are not employed; the file says he is new.
     #[serde(default)]
     pub new_hire: bool,
     /// The rows read from the report(s); editing them re-derives every day.

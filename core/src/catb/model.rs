@@ -437,11 +437,14 @@ pub struct Driver {
     pub days: Vec<DayRow>,
     /// The weekly checks (time on trips, days without work), one per block of 7 days.
     pub weeks: Vec<Week>,
-    /// A new employee: he has no trip at all in the three months before this one (see [`super::newcomers`]). He has no norm
-    /// this month: nothing is missing and nothing is over.
+    /// A new employee: he has no trip at all in the three months before this one (see [`super::newcomers`]). His norm this
+    /// month starts on [`Driver::started`].
     pub new_hire: bool,
-    /// His monthly ceiling, in minutes: [`Sheet::cap_min`] unless the office set one for him (see [`super::limits`]); none for a
-    /// new employee without a ceiling of his own.
+    /// The day a new employee started: the first day of the month he worked. The days before it are not his (not in his norm,
+    /// grey in the pontaj). `None` for everybody else.
+    pub started: Option<NaiveDate>,
+    /// His monthly ceiling, in minutes: [`Sheet::cap_min`] unless the office set one for him (see [`super::limits`]); for a new
+    /// employee without a ceiling of his own, 8 h × the Mon–Fri days from [`Driver::started`] to the end of the month.
     pub cap_min: Option<i32>,
     pub totals: Totals,
     pub alerts: Vec<Alert>,

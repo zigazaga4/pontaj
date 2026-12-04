@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
-use rust_xlsxwriter::{Color, ColNum, Format, FormatAlign, Formula, RowNum, Workbook, Worksheet, XlsxError};
+use rust_xlsxwriter::{Color, ColNum, Format, FormatAlign, Formula, Note, RowNum, Workbook, Worksheet, XlsxError};
 
 use super::config::CatbSettings;
 use super::model::*;
@@ -257,12 +257,15 @@ const PIECES: [(&str, &str, &str); 8] = [
 
 /// What a new employee has in place of the ceiling, in the cells and in the remarks.
 
-/// The ceiling of the driver and how much he is over it (a formula over his total). A new employee without a ceiling of his own
-/// has the tag in its place and nothing over.
+/// The ceiling of the driver and how much he is over it (a formula over his total). A new employee's ceiling counts from the day he
+/// started, which a note on it says; a driver with no ceiling at all has the tag in its place and nothing over.
 fn write_ceiling(ws: &mut Worksheet, driver: &Driver, total: (RowNum, ColNum), cap: (RowNum, ColNum), over: (RowNum, ColNum), cap_fmt: &Format, over_fmt: &Format) -> Done {
     match driver.cap_min {
         Some(cap_min) => {
             ws.write_number_with_format(cap.0, cap.1, time_value(cap_min), cap_fmt)?;
+            if driver.new_hire {
+                ws.insert_note(cap.0, cap.1, &Note::new(new_hire_text(driver)).add_author_prefix(false).set_width(300).set_height(60))?;
+            }
             let value = formula(format!("=MAX(0,{}-{})", cell(total.0, total.1), cell(cap.0, cap.1)), time_value(driver.totals.over_min));
             ws.write_formula_with_format(over.0, over.1, value, over_fmt)?;
         }
@@ -274,10 +277,17 @@ fn write_ceiling(ws: &mut Worksheet, driver: &Driver, total: (RowNum, ColNum), c
     Ok(())
 }
 
+/// "angajat nou din 17.11.2026: normă de la data începerii (80:00)": what the ceiling's note and the remarks say of a new employee.
+fn new_hire_text(driver: &Driver) -> String {
+    let from = driver.started.map_or_else(String::new, |date| format!(" din {}", date.format("%d.%m.%Y")));
+    let norm = driver.cap_min.map_or_else(String::new, |cap_min| format!(" ({})", fmt_duration(cap_min)));
+    format!("angajat nou{from}: normă de la data începerii{norm}")
+}
+
 fn warning_summary(driver: &Driver) -> String {
     let mut parts: Vec<String> = Vec::new();
     if driver.new_hire {
-        parts.push("angajat nou: fără normă luna aceasta".to_string());
+        parts.push(new_hire_text(driver));
     }
     if driver.totals.over_min > 0 {
         parts.push(format!("peste plafon cu {}", fmt_duration(driver.totals.over_min)));

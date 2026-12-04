@@ -48,7 +48,18 @@ pub fn recompute(sheet: &mut Sheet, settings: &Settings) {
 
 /// The most a driver may be booked in a month: `hours_per_day` × the Mon–Fri days, legal holidays included.
 pub fn monthly_cap_min(year: i32, month: u32, settings: &Settings) -> i32 {
-    calendar::weekdays_in_month(year, month) as i32 * settings.hours_per_day * 60
+    cap_min_from(year, month, 1, settings)
+}
+
+/// The ceiling of the days from `first_day` to the end of the month: `hours_per_day` × their Mon–Fri days, legal holidays
+/// included (the norm of a new employee, who started on `first_day`).
+pub fn cap_min_from(year: i32, month: u32, first_day: u32, settings: &Settings) -> i32 {
+    calendar::weekdays_from(year, month, first_day) as i32 * settings.hours_per_day * 60
+}
+
+/// The first day of the month the driver worked: the first day with a trip or with hours.
+fn first_worked_day(driver: &Driver) -> Option<NaiveDate> {
+    driver.days.iter().filter(|day| day.trips > 0 || day.total_min > 0).filter_map(|day| day.date).min()
 }
 
 /// Recomputes one driver (what the screen does after each edit).
@@ -68,8 +79,15 @@ pub fn recompute_driver(driver: &mut Driver, year: i32, month: u32, settings: &S
     assign_work_days(driver);
     driver.days = days(driver, year, month, settings);
     super::pontaj::mark_day_edges(driver);
-    // A new employee has no norm in the month (unless the office set a ceiling for him): nothing is over and nothing is missing.
-    let general = (!driver.new_hire).then(|| monthly_cap_min(year, month, settings));
+    // A new employee has the norm of the days from the first one he worked to the end of the month (unless the office set a
+    // ceiling for him); the days before it are not his.
+    driver.started = if driver.new_hire { first_worked_day(driver) } else { None };
+    let first_day = match (driver.new_hire, driver.started) {
+        (false, _) => 1,
+        (true, Some(started)) => started.day(),
+        (true, None) => calendar::days_in_month(year, month) + 1,
+    };
+    let general = Some(cap_min_from(year, month, first_day, settings));
     let cap_min = limits::month_max_min(cfg, driver.id, general);
     driver.cap_min = cap_min;
     driver.totals = totals(&driver.days, cap_min);
@@ -513,10 +531,12 @@ fn totals(days: &[DayRow], cap_min: Option<i32>) -> Totals {
 fn driver_alerts(driver: &Driver, cap_min: Option<i32>) -> Vec<Alert> {
     let mut alerts = Vec::new();
     if driver.new_hire {
+        let from = driver.started.map_or_else(String::new, |date| format!(" din {}", date.format("%d.%m.%Y")));
+        let norm = cap_min.map_or_else(String::new, |cap_min| format!(": {} ore", fmt_duration(cap_min)));
         alerts.push(Alert::new(
             "new_hire",
             Level::Info,
-            "Angajat nou: nu are nicio cursă în cele 3 luni dinainte. Luna aceasta nu are normă (nu i se cer ore și nu are ore lipsă).".to_string(),
+            format!("Angajat nou{from}: nu are nicio cursă în cele 3 luni dinainte. Norma lunii se socotește de la data la care a început să lucreze{norm}."),
         ));
     }
     if let Some(cap_min) = cap_min.filter(|_| driver.totals.over_min > 0) {

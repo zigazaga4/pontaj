@@ -147,6 +147,10 @@ pub(super) fn mark_day_edges(driver: &mut Driver) {
 /// (trips and time added, no waiting) rounded; the start/end times are those of its trips with the time added already in
 /// them ([`counted_intervals`]), and the times that changed carry a remark.
 fn day_entry(driver: &Driver, day: u32, date: NaiveDate, settings: &Settings) -> DayEntry {
+    // A new employee is not employed before the day he started: the day is grey and outside his norm, like for the staff list.
+    if driver.started.is_some_and(|started| date < started) {
+        return DayEntry { day, not_employed: true, ..Default::default() };
+    }
     let mut entry = DayEntry { day, ..Default::default() };
     let row: Option<&DayRow> = driver.days.iter().find(|r| r.date == Some(date));
     if let Some(row) = row.filter(|r| !r.excluded) {
@@ -190,7 +194,7 @@ fn employee(driver: &Driver, sheet: &Sheet, settings: &Settings) -> Employee {
         location: String::new(),
         group: Group::CatB,
         // His own monthly hours when the office set them (see `super::limits`), otherwise the ceiling of everybody; a new
-        // employee has no norm at all (see `super::newcomers`).
+        // employee has the ceiling of the days from the one he started on (see `super::newcomers`).
         norm_hours: Some(driver.cap_min.unwrap_or(sheet.cap_min) / 60),
         new_hire: driver.new_hire,
         activities: Vec::new(),

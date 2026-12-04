@@ -460,7 +460,7 @@ export function createCatb({ getSettings, saveSettings }) {
         renderAll();
         const fresh = state.sheet.drivers.filter((d) => d.newHire && !before.has(d.id));
         if (fresh.length) {
-          toast(`${fresh.length === 1 ? "Angajat nou" : "Angajați noi"} în ${MONTHS[month - 1].toLowerCase()}: ${fresh.map((d) => d.name).join(", ")}. Nu au nicio cursă în cele 3 luni dinainte, așa că luna aceasta nu au normă.`, { kind: "info", timeout: 15000 });
+          toast(`${fresh.length === 1 ? "Angajat nou" : "Angajați noi"} în ${MONTHS[month - 1].toLowerCase()}: ${fresh.map((d) => d.name).join(", ")}. Nu au nicio cursă în cele 3 luni dinainte, așa că norma lunii se socotește de la data la care au început să lucreze.`, { kind: "info", timeout: 15000 });
         }
       })
       .catch(fail);

@@ -39,7 +39,7 @@ const YELLOW: u32 = 0xFFFF00;
 /// The tag of a new employee ([`Employee::new_hire`]), under his job, and what the note on his name says.
 pub(crate) const NEW_HIRE_TAG: &str = "ANGAJAT NOU";
 const NEW_HIRE_LINE: &str = "\nANGAJAT NOU";
-const NEW_HIRE_NOTE: &str = "Angajat nou: nu are nicio cursă în cele 3 luni dinainte. Luna aceasta nu are normă: nu are ore nelucrate și nici ore suplimentare.";
+const NEW_HIRE_NOTE: &str = "Angajat nou: nu are nicio cursă în cele 3 luni dinainte. Norma lunii se socotește de la data la care a început să lucreze (zilele dinainte sunt gri).";
 const NEW_HIRE_COLOR: u32 = 0x1D4ED8;
 /// The names of everybody whose hours are not on a tachograph (Categoria B, office, garage, city).
 const WHITE: u32 = 0xFFFFFF;
@@ -392,8 +392,8 @@ fn write_employee(
     let other_codes: Vec<String> = CODES.iter().enumerate().filter(|(i, (code, _))| *i != olp_idx && !is_leave(code)).map(|(i, _)| cell(row, cols.code(i))).collect();
     let other_absences = format!("SUM({})", other_codes.join(","));
 
-    // A new employee has no norm: the hours he worked stand in for it, so nothing is missing and nothing is overtime.
-    let norm = if emp.new_hire { worked_ref.clone() } else { emp.norm_hours.unwrap_or(sheet.norm_hours).to_string() };
+    // A new employee's norm is that of the days from his start (his `norm_hours`), like anybody hired in the month.
+    let norm = emp.norm_hours.unwrap_or(sheet.norm_hours).to_string();
     let mut formulas: Vec<(ColNum, String, f64)> = vec![
         (cols.worked, format!("=SUM({hours_range})"), t.worked),
         (cols.night, format!("=SUM({night_range})"), t.night),
