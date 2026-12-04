@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::hidden::HiddenDriver;
+use super::limits::DriverLimit;
 use super::places;
 use super::tariffs::{default_tariffs, Tariff};
 
@@ -67,6 +68,8 @@ pub struct CatbSettings {
     /// Drivers taken out of the pontaj with the "×" button: they stay out of every month, past and future, until the office
     /// adds them back (see [`super::hidden`]). Kept here so the list is saved with the other settings.
     pub hidden_drivers: Vec<HiddenDriver>,
+    /// The hours a driver may work in a week and in a month, set for him alone (see [`super::limits`]).
+    pub driver_limits: Vec<DriverLimit>,
 }
 
 impl Default for CatbSettings {
@@ -95,6 +98,7 @@ impl Default for CatbSettings {
             tariffs: default_tariffs(),
             extra_local_places: Vec::new(),
             hidden_drivers: Vec::new(),
+            driver_limits: Vec::new(),
         }
     }
 }

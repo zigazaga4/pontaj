@@ -25,7 +25,7 @@ use chrono::{Datelike, NaiveDate};
 
 use super::config::CatbSettings;
 use super::model::*;
-use super::{cap, hidden, places, tariffs, transfers, weeks};
+use super::{cap, hidden, limits, places, tariffs, transfers, weeks};
 use crate::calendar;
 use crate::settings::Settings;
 use crate::time::{fmt_duration, round_hours};
@@ -67,9 +67,10 @@ pub fn recompute_driver(driver: &mut Driver, year: i32, month: u32, settings: &S
     assign_work_days(driver);
     driver.days = days(driver, year, month, settings);
     super::pontaj::mark_day_edges(driver);
-    let cap_min = monthly_cap_min(year, month, settings);
+    let cap_min = limits::month_max_min(cfg, driver.id, monthly_cap_min(year, month, settings));
+    driver.cap_min = cap_min;
     driver.totals = totals(&driver.days, cap_min);
-    driver.weeks = weeks::build(driver, year, month, cfg);
+    driver.weeks = weeks::build(driver, year, month, limits::week_max_min(cfg, driver.id), cfg.week_min_free_days);
     driver.alerts = driver_alerts(driver, cap_min);
     driver.proposals = cap::propose(driver, cap_min);
 }

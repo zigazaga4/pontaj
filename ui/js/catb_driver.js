@@ -690,10 +690,13 @@ export function renderCatbDriver(container, ctx) {
           tone: t.overMin > 0 ? "bad" : "",
           title: "Orele din curse, cu timpul adăugat în orele de plecare și de sosire ale zilei (o oră pe cursă regulată, fără ca o zi să treacă de 8 ore: Reguli → Categoria B). Staționarea nu intră aici.",
         }),
-        chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
+        (driver.capMin ?? sheet.capMin) !== sheet.capMin
+          ? chip("Plafon propriu", duration(driver.capMin), { title: `Orele pe lună setate pentru ${driver.name} (⚙ Opțiuni). Plafonul general: ${duration(sheet.capMin)}.` })
+          : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
         t.overMin > 0 ? chip("Depășire", duration(t.overMin), { tone: "bad" }) : null,
         chip("Estimare plată", `~${lei(t.payTotal)} lei`, { title: `Curse ${lei(t.payLegs)} · exterioare ${lei(t.payExterior)} · staționare ${lei(t.payStation)}. Orientativ.` })),
-      h("button", { class: "btn small", onclick: addTrip }, "＋ Adaugă cursă")),
+      h("button", { class: "btn small", onclick: addTrip }, "＋ Adaugă cursă"),
+      ctx.options ? h("button", { class: "btn small", title: "Orele pe săptămână și pe lună pe care le poate lucra", onclick: ctx.options }, "⚙ Opțiuni") : null),
     h("div", { class: "row col-head" }, COLUMNS.map(([text, cls]) => h("div", { class: cls }, text))));
 
   const facts = h("div", { class: "chips driver-facts" },

@@ -17,6 +17,7 @@ use std::path::Path;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use rust_xlsxwriter::{Color, ColNum, Format, FormatAlign, Formula, RowNum, Workbook, Worksheet, XlsxError};
 
+use super::config::CatbSettings;
 use super::model::*;
 use super::compute::{is_station, NO_TARIFF};
 use crate::calendar::{month_name, weekday_short};
@@ -291,6 +292,22 @@ const S_LEAVE: ColNum = 10;
 const S_WARNINGS: ColNum = 11;
 const S_MONEY: ColNum = 12;
 
+/// "Popescu Ion: 30:00 pe săptămână, 120:00 pe lună" for every driver of the sheet with limits of his own.
+fn own_limits(sheet: &Sheet, cfg: &CatbSettings) -> Vec<String> {
+    sheet
+        .drivers
+        .iter()
+        .filter_map(|driver| {
+            let limit = cfg.driver_limits.iter().find(|l| l.id == driver.id)?;
+            let parts: Vec<String> = [(limit.week_max_min, "pe săptămână"), (limit.month_max_min, "pe lună")]
+                .into_iter()
+                .filter_map(|(minutes, per)| minutes.map(|m| if m > 0 { format!("{} {per}", fmt_duration(m)) } else { format!("fără limită {per}") }))
+                .collect();
+            (!parts.is_empty()).then(|| format!("{}: {}", driver.name, parts.join(", ")))
+        })
+        .collect()
+}
+
 fn summary(ws: &mut Worksheet, sheet: &Sheet, settings: &Settings, blocks: &[Option<DetailBlock>]) -> Done {
     let cfg = &settings.catb;
     let st = Styles::new();
@@ -309,6 +326,10 @@ fn summary(ws: &mut Worksheet, sheet: &Sheet, settings: &Settings, blocks: &[Opt
             fmt_duration(cfg.station_warn_min)
         ),
     ];
+    let own = own_limits(sheet, cfg);
+    if !own.is_empty() {
+        lines.push(format!("Limite proprii (setate pe șofer, în locul celor generale): {}.", own.join("; ")));
+    }
     if cfg.fill_day {
         lines.push(format!(
             "Fiecare cursă regulată adaugă {} zilei ei (jumătate înainte de prima plecare, jumătate după ultima sosire), dar o zi nu trece de {} ore din cauza asta. În prima foaie timpul adăugat e inclus direct în orele zilei, iar pe celula orelor e o notă care spune cât a fost din cursă și cât s-a adăugat; aici, în „Detaliu” și în „Pontaj zilnic” apare ca „Timp adăugat”, ca să se vadă de unde vin orele.",
@@ -369,7 +390,7 @@ fn summary(ws: &mut Worksheet, sheet: &Sheet, settings: &Settings, blocks: &[Opt
         }
         // The hours: time on the trips and time added; the waiting between them is not work time.
         ws.write_formula_with_format(row, S_TOTAL, formula(format!("={}+{}", cell(row, S_TRIPS), cell(row, S_FILL)), time_value(t.total_min)), &time)?;
-        ws.write_number_with_format(row, S_CAP, time_value(sheet.cap_min), &time)?;
+        ws.write_number_with_format(row, S_CAP, time_value(driver.cap_min), &time)?;
         let over = formula(format!("=MAX(0,{}-{})", cell(row, S_TOTAL), cell(row, S_CAP)), time_value(t.over_min));
         ws.write_formula_with_format(row, S_OVER, over, if t.over_min > 0 { &bad } else { &time })?;
         ws.write_string_with_format(row, S_LEAVE, leave_summary(t), &left_wrap)?;
@@ -545,7 +566,7 @@ fn grid(ws: &mut Worksheet, sheet: &Sheet, blocks: &[Option<DetailBlock>]) -> Do
             let fmt = if i as RowNum == GRID_WAITING_ROW { info_style(&strong) } else { strong.clone() };
             ws.write_formula_with_format(r, total_col, formula(format!("=SUM({})", range(r, GRID_FIRST_DAY, last_day)), time_value(minutes)), &fmt)?;
         }
-        ws.write_number_with_format(bottom, cap_col, time_value(sheet.cap_min), &st.base.clone().set_num_format(TIME))?;
+        ws.write_number_with_format(bottom, cap_col, time_value(driver.cap_min), &st.base.clone().set_num_format(TIME))?;
         let over = formula(format!("=MAX(0,{}-{})", cell(bottom, total_col), cell(bottom, cap_col)), time_value(t.over_min));
         ws.write_formula_with_format(bottom, over_col, over, if t.over_min > 0 { &bad } else { &strong })?;
         for r in 0..GRID_ROWS - 1 {
@@ -1209,6 +1230,30 @@ mod tests {
         let summary = warning_summary(&freed.drivers[0]);
         assert!(!summary.contains("săptămână"), "{summary}");
         assert!(summary.contains("2 zile scoase din pontaj"), "{summary}");
+    }
+
+    #[test]
+    fn the_limits_of_a_driver_of_his_own_are_named_and_his_ceiling_is_his_own() {
+        let mut settings = Settings::default();
+        let sheet = sample();
+        let (first, second) = (sheet.drivers[0].clone(), sheet.drivers[1].clone());
+        settings.catb.driver_limits = vec![
+            super::super::DriverLimit { id: first.id, name: first.name.clone(), week_max_min: Some(30 * 60), month_max_min: Some(120 * 60) },
+            super::super::DriverLimit { id: second.id, name: second.name.clone(), week_max_min: Some(0), month_max_min: None },
+        ];
+        assert_eq!(
+            own_limits(&sheet, &settings.catb),
+            [format!("{}: 30:00 pe săptămână, 120:00 pe lună", first.name), format!("{}: fără limită pe săptămână", second.name)]
+        );
+        let mut sheet = sheet;
+        super::super::recompute(&mut sheet, &settings);
+        let ceilings: Vec<(i64, i32)> = sheet.drivers.iter().map(|d| (d.id, d.cap_min)).collect();
+        assert!(ceilings.contains(&(first.id, 120 * 60)) && ceilings.contains(&(second.id, sheet.cap_min)), "{ceilings:?}");
+        assert!(own_limits(&sheet, &Settings::default().catb).is_empty());
+        let dir = std::env::temp_dir().join(format!("pontaj-catb-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_xlsx(&sheet, &settings, &dir.join("limits.xlsx")).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

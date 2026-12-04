@@ -310,9 +310,11 @@ td.sum.night, td.sum.leave, td.sum.absences, td.sum.overtime { background: #fafb
 .driver-list { display: flex; flex-direction: column; gap: 6px; }
 .driver-row, .saved-month { position: relative; }
 .driver-row .driver, .saved-month .driver { width: 100%; padding-right: 34px; }
-.driver-remove, .saved-remove, .driver-reset, .driver-shift, .driver-hours { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 17px; line-height: 20px; text-align: center; cursor: pointer; }
+.driver-remove, .saved-remove, .driver-reset, .driver-shift, .driver-hours, .driver-options { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 17px; line-height: 20px; text-align: center; cursor: pointer; }
 .driver-remove:hover, .driver-remove:focus-visible, .saved-remove:hover, .saved-remove:focus-visible { background: #fdeeee; color: var(--danger); }
-.driver-reset { right: 30px; font-size: 15px; }
+.driver-reset, .driver-options { right: 30px; font-size: 15px; }
+.driver-options:hover, .driver-options:focus-visible { background: #eef2fb; color: var(--accent-dark); }
+.driver-row.has-options .driver { padding-right: 58px; }
 .driver-shift, .driver-hours { right: 54px; font-size: 15px; }
 .driver-row.has-shift .driver-hours { right: 78px; }
 .driver-reset:hover, .driver-reset:focus-visible, .driver-shift:hover, .driver-shift:focus-visible, .driver-hours:hover, .driver-hours:focus-visible { background: #eef2fb; color: var(--accent-dark); }

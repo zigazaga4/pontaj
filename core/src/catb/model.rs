@@ -437,6 +437,8 @@ pub struct Driver {
     pub days: Vec<DayRow>,
     /// The weekly checks (time on trips, days without work), one per block of 7 days.
     pub weeks: Vec<Week>,
+    /// His monthly ceiling, in minutes: [`Sheet::cap_min`] unless the office set one for him (see [`super::limits`]).
+    pub cap_min: i32,
     pub totals: Totals,
     pub alerts: Vec<Alert>,
     pub proposals: Vec<Proposal>,

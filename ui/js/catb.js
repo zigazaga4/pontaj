@@ -9,6 +9,7 @@ import { askNewTrip, chip, renderCatbDriver, resolveLeaveConflict } from "./catb
 import { askLeaveConflicts, askLeaves } from "./leaves.js";
 import { flaggedWeeks } from "./catb_weeks.js";
 import { askReconcile } from "./catb_reconcile.js";
+import { askDriverLimits, hasOwn, limitOf, limitText } from "./catb_limits.js";
 import { monthFields } from "./month_bar.js";
 import { duration, lei, MONTHS, signed } from "./time.js";
 
@@ -110,17 +111,18 @@ export function createCatb({ getSettings, saveSettings }) {
   // ---- drivers taken out of the pontaj ----
 
   const hiddenDrivers = () => getSettings().catb?.hiddenDrivers ?? [];
+  const driverLimits = () => getSettings().catb?.driverLimits ?? [];
 
   /**
-   * Saves the list of drivers taken out of the pontaj (it lives in the settings, so every month obeys it) and applies it to
-   * the open month: Rust moves them out of the sheet, or back into it with everything they had.
+   * Saves one of the lists of drivers kept in the settings (`hiddenDrivers`, `driverLimits`: every month obeys them) and applies
+   * it to the open month: Rust moves drivers out of the sheet or back, and checks each one against his limits.
    */
-  function setHiddenDrivers(change, selectId = null) {
+  function setDriverList(key, change, selectId = null) {
     queue = queue
       .then(async () => {
         // The list is read when its turn comes, so two quick clicks never overwrite each other.
         const settings = getSettings();
-        await saveSettings({ ...settings, catb: { ...settings.catb, hiddenDrivers: change(hiddenDrivers()) } });
+        await saveSettings({ ...settings, catb: { ...settings.catb, [key]: change(settings.catb?.[key] ?? []) } });
         if (!state.sheet) return;
         state.sheet = await api.catbRecalculate(state.sheet, getSettings());
         if (selectId !== null && state.sheet.drivers.some((d) => d.id === selectId)) state.driverId = selectId;
@@ -133,12 +135,22 @@ export function createCatb({ getSettings, saveSettings }) {
   }
 
   function removeDriver(d) {
-    setHiddenDrivers((list) => [...list.filter((x) => x.id !== d.id), { id: d.id, name: d.name }]);
+    setDriverList("hiddenDrivers", (list) => [...list.filter((x) => x.id !== d.id), { id: d.id, name: d.name }]);
     toast(`${d.name} a fost scos din pontaj, în toate lunile.`, { kind: "ok", timeout: 12000, action: { label: "Anulează", run: () => restoreDriver(d.id) } });
   }
 
   function restoreDriver(id) {
-    setHiddenDrivers((list) => list.filter((x) => x.id !== id), id);
+    setDriverList("hiddenDrivers", (list) => list.filter((x) => x.id !== id), id);
+  }
+
+  /** "⚙": the hours this driver may work in a week and in a month (empty = the general rule, see `catb_limits.js`). */
+  async function driverOptions(d) {
+    const cfg = getSettings().catb ?? {};
+    const general = { weekMin: cfg.weekMaxActiveMin ?? 2400, monthMin: state.sheet.capMin, weekdays: state.sheet.weekdays };
+    const values = await askDriverLimits(d, limitOf(driverLimits(), d.id), general);
+    if (!values) return;
+    const entry = { id: d.id, name: d.name, ...values };
+    setDriverList("driverLimits", (list) => [...list.filter((x) => x.id !== d.id), ...(hasOwn(entry) ? [entry] : [])], d.id);
   }
 
   // ---- leaves written down in advance ----
@@ -300,12 +312,15 @@ export function createCatb({ getSettings, saveSettings }) {
     $("#catb-driver-list").replaceChildren(
       ...list.map((d) => {
         const flags = attention(d);
-        return h("div", { class: "driver-row" },
+        const own = limitText(limitOf(driverLimits(), d.id));
+        return h("div", { class: "driver-row has-options" },
           h("button", { class: `driver ${d.id === state.driverId ? "active" : ""} ${d.totals.overMin > 0 ? "over" : ""}`, onclick: () => selectDriver(d.id) },
             h("b", {}, d.name),
             h("small", {}, `${duration(d.totals.totalMin)} ore · ${d.totals.days} zile`,
               d.totals.overMin > 0 ? h("span", { class: "flag bad" }, ` · +${duration(d.totals.overMin)}`) : null,
-              flags ? h("span", { class: `flag ${urgent(d) ? "bad" : "warn"}` }, ` · ⚠ ${flags}`) : null)),
+              flags ? h("span", { class: `flag ${urgent(d) ? "bad" : "warn"}` }, ` · ⚠ ${flags}`) : null),
+            own ? h("small", { class: "employment" }, `Limite proprii: ${own}`) : null),
+          h("button", { class: "driver-options", type: "button", title: `Opțiuni ${d.name}: orele pe săptămână și pe lună pe care le poate lucra`, "aria-label": `Opțiuni ${d.name}`, onclick: () => driverOptions(d) }, "⚙"),
           h("button", { class: "driver-remove", type: "button", title: `Scoate-l pe ${d.name} din pontaj, în toate lunile (îl poți adăuga înapoi)`, "aria-label": `Scoate pe ${d.name} din pontaj`, onclick: () => removeDriver(d) }, "×"));
       }));
     renderHiddenDrivers();
@@ -340,7 +355,7 @@ export function createCatb({ getSettings, saveSettings }) {
     const key = view.contains(active) ? active.dataset?.key : null;
     if (view.contains(active)) workRow = rowIdOf(active) ?? workRow;
     const restore = holdRow(view, workRow, () => view.querySelector(".driver-sticky")?.offsetHeight ?? 0);
-    renderCatbDriver(view, { driver, sheet: () => state.sheet, edit, resolveOverlap, moveTrip, addTrip: () => askNewTrip(current, state.sheet) });
+    renderCatbDriver(view, { driver, sheet: () => state.sheet, edit, resolveOverlap, moveTrip, addTrip: () => askNewTrip(current, state.sheet), options: () => driverOptions(current) });
     if (freshDriver) view.scrollTop = 0;
     else {
       const { row, jumped } = restore();
@@ -575,10 +590,10 @@ export function createCatb({ getSettings, saveSettings }) {
     return h("div", { class: "export-warning" },
       over.length
         ? [
-            h("p", {}, h("b", {}, `${over.length} ${over.length === 1 ? "șofer depășește" : "șoferi depășesc"} plafonul lunar`), `(${duration(state.sheet.capMin)} ore: 8 ore × ${state.sheet.weekdays} zile luni–vineri, cu sărbătorile). Pontajul nu ar trebui să-l depășească.`),
+            h("p", {}, h("b", {}, `${over.length} ${over.length === 1 ? "șofer depășește" : "șoferi depășesc"} plafonul lunar`), `(general ${duration(state.sheet.capMin)} ore: 8 ore × ${state.sheet.weekdays} zile luni–vineri, cu sărbătorile; cine are ore pe lună setate în ⚙ e judecat după ele). Pontajul nu ar trebui să-l depășească.`),
             h("table", { class: "data-table" },
-              h("thead", {}, h("tr", {}, ["Șofer", "Ore în pontaj", "Depășire", "Propuneri"].map((t) => h("th", {}, t)))),
-              h("tbody", {}, over.map((d) => h("tr", {}, h("td", { class: "left" }, d.name), h("td", {}, duration(d.totals.totalMin)), h("td", { class: "bad" }, `+${duration(d.totals.overMin)}`), h("td", {}, `${d.proposals.length}`))))),
+              h("thead", {}, h("tr", {}, ["Șofer", "Ore în pontaj", "Plafon", "Depășire", "Propuneri"].map((t) => h("th", {}, t)))),
+              h("tbody", {}, over.map((d) => h("tr", {}, h("td", { class: "left" }, d.name), h("td", {}, duration(d.totals.totalMin)), h("td", {}, duration(d.capMin ?? state.sheet.capMin)), h("td", { class: "bad" }, `+${duration(d.totals.overMin)}`), h("td", {}, `${d.proposals.length}`))))),
             h("p", { class: "muted" }, "Fiecare șofer are sugestii (staționări de scurtat sau zile de scos). Tu hotărăști; Excel-ul se poate exporta și așa."),
           ]
         : null);

@@ -11,7 +11,6 @@
 use chrono::NaiveDate;
 
 use super::compute::trip_days;
-use super::config::CatbSettings;
 use super::model::*;
 use crate::calendar;
 use crate::time::fmt_duration;
@@ -19,8 +18,9 @@ use crate::time::fmt_duration;
 /// Days in a week of the checks.
 const WEEK_DAYS: u32 = 7;
 
-/// The weeks of the month for one driver, with the checks done (they are off where the setting is 0).
-pub(super) fn build(driver: &Driver, year: i32, month: u32, cfg: &CatbSettings) -> Vec<Week> {
+/// The weeks of the month for one driver, with the checks done (each is off where its limit is 0): `max_active_min` is his
+/// weekly limit (his own or the general one, see [`super::limits`]), `min_free_days` the free days a full week asks for.
+pub(super) fn build(driver: &Driver, year: i32, month: u32, max_active_min: i32, min_free_days: i32) -> Vec<Week> {
     let last = calendar::days_in_month(year, month);
     (1..=last)
         .step_by(WEEK_DAYS as usize)
@@ -36,11 +36,11 @@ pub(super) fn build(driver: &Driver, year: i32, month: u32, cfg: &CatbSettings) 
                 active_min,
                 free_count,
                 full,
-                limit_active_min: cfg.week_max_active_min.max(0),
-                need_free_days: cfg.week_min_free_days.max(0),
-                too_long: cfg.week_max_active_min > 0 && active_min > cfg.week_max_active_min,
+                limit_active_min: max_active_min.max(0),
+                need_free_days: min_free_days.max(0),
+                too_long: max_active_min > 0 && active_min > max_active_min,
                 // A week cut short by the end of the month goes on in the next month's sheet: nothing to say about its rest here.
-                few_free: full && free_count < cfg.week_min_free_days,
+                few_free: full && free_count < min_free_days,
                 days,
             }
         })
