@@ -127,6 +127,67 @@ fn everybody_is_on_the_first_sheet_in_alphabetical_order_with_the_colour_of_the_
     std::fs::remove_file(&alone_path).ok();
 }
 
+/// The hours of a day follow its start and end times: untouched, every day computes to what the app wrote; a time changed by hand
+/// in the file changes the hours of that day (rounded like the app: 20 minutes and more round up) and the total of the month.
+#[test]
+fn a_time_changed_by_hand_in_the_file_changes_the_hours_of_the_day() {
+    use support::workbook::Value;
+    let settings = settings();
+    let tachograph = tachograph(&settings);
+    let (catb_sheet, _) = month::downloaded(7, YEAR, MONTH, 3, &settings);
+    let staff = roster::build_sheet(&staff(&["Birou Ana"], Group::Office, Plan::standard_weekdays()), Group::Office, YEAR, MONTH, &settings).employees;
+    let parts = Parts { year: YEAR, month: MONTH, tachograph: Some(&tachograph), catb: Some(&catb_sheet), staff };
+    let path = temp("by-hand");
+    combined::write_xlsx(&parts, &settings, &path).expect("the file is written");
+    let mut workbook = Workbook::read(&path);
+    std::fs::remove_file(&path).ok();
+    let number = |v: Value| v.num().unwrap_or(0.0);
+
+    // Untouched: what Excel computes is what the app wrote, on every day of everybody.
+    let listed = people(&workbook.sheets[0]);
+    {
+        let engine = Engine::new(&workbook);
+        for (row, name) in &listed {
+            for col in FIRST_DAY_COL..FIRST_DAY_COL + 30 {
+                let (computed, written) = (engine.value(0, *row, col), workbook.sheets[0].value(*row, col));
+                assert!(computed == written || (computed.is_blank() && written.is_blank()), "{name}, column {col}: {} computed, {} written", computed.show(), written.show());
+            }
+        }
+    }
+
+    // Birou Ana, Monday 2 November: the end moved 1:30 later gives 2 hours more (the 30 minutes round up), and the month too.
+    let (row, _) = *listed.iter().find(|(_, n)| display_name(n, true) == "BIROU ANA").unwrap();
+    let (col, start, end, worked) = (FIRST_DAY_COL + 1, row + 2, row + 3, FIRST_DAY_COL + 30);
+    let (hours, total) = {
+        let engine = Engine::new(&workbook);
+        (number(engine.value(0, row, col)), number(engine.value(0, row, worked)))
+    };
+    assert!(hours > 0.0, "a working Monday");
+    let end_time = number(workbook.sheets[0].value(end, col));
+    let set = |wb: &mut Workbook, r: u32, value: Value| {
+        wb.sheets[0].values.insert((r, col), value);
+    };
+    set(&mut workbook, end, Value::Num(end_time + 90.0 / 1440.0));
+    {
+        let engine = Engine::new(&workbook);
+        assert_eq!(number(engine.value(0, row, col)), hours + 2.0);
+        assert_eq!(number(engine.value(0, row, worked)), total + 2.0);
+    }
+    // Ten minutes more than the app wrote stay under the rounding: the day is as before.
+    set(&mut workbook, end, Value::Num(end_time + 10.0 / 1440.0));
+    assert_eq!(number(Engine::new(&workbook).value(0, row, col)), hours);
+    // Both times wiped: the day has no hours left.
+    set(&mut workbook, end, Value::Empty);
+    set(&mut workbook, start, Value::Empty);
+    assert_eq!(number(Engine::new(&workbook).value(0, row, col)), 0.0);
+    // A free day with times typed in: 22:00 to 06:30 over midnight is 8:30, 9 hours.
+    let sunday = FIRST_DAY_COL;
+    assert!(number(Engine::new(&workbook).value(0, row, sunday)) == 0.0, "Sunday 1 is free");
+    workbook.sheets[0].values.insert((start, sunday), Value::Num(22.0 / 24.0));
+    workbook.sheets[0].values.insert((end, sunday), Value::Num(6.5 / 24.0));
+    assert_eq!(number(Engine::new(&workbook).value(0, row, sunday)), 9.0);
+}
+
 fn staff_city() -> Vec<StaffMember> {
     let plan = Plan::standard_rotation(chrono::NaiveDate::from_ymd_opt(2026, 10, 30).unwrap());
     staff(&["Citadin Dan"], Group::City, plan)

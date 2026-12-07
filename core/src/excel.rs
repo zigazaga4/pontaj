@@ -277,6 +277,30 @@ fn with_tachograph(tachograph: f64, formula: &str) -> String {
     format!("={tachograph}+N({})", formula.trim_start_matches('='))
 }
 
+/// The hours of a day made to follow its start and end times, so a time typed by hand in the file changes the hours of the day.
+/// While the times are as the app wrote them the day shows exactly what the app wrote (`written`, a formula); once they change, the
+/// day moves by the difference, both sides rounded the way the app rounds a day (whole hours, the leftover minutes rounding up from
+/// `round_up_from`). A pair with an empty start or end counts nothing; an end before the start runs past midnight.
+fn following_times(written: &str, row: RowNum, col: ColNum, times: usize, entry: &DayEntry, round_up_from: i32) -> String {
+    if times == 0 {
+        return written.to_string();
+    }
+    let pairs: Vec<String> = (0..times / 2)
+        .map(|p| {
+            let start = cell(row + TOP_ROWS + 2 * p as RowNum, col);
+            let end = cell(row + TOP_ROWS + 2 * p as RowNum + 1, col);
+            format!("IF(COUNT({start},{end})=2,MOD({end}-{start},1),0)")
+        })
+        .collect();
+    // round_hours as a formula: INT((minutes + 60 - from) / 60), with the minutes taken from the clock as Excel holds it.
+    let up = 60 - round_up_from.clamp(1, 60);
+    let now = format!("INT((ROUND(({})*1440,0)+{up})/60)", pairs.join("+"));
+    let minutes: i32 = entry.intervals.iter().take(times / 2).map(|iv| (iv.end.rem_euclid(DAY) - iv.start.rem_euclid(DAY)).rem_euclid(DAY)).sum();
+    let before = crate::time::round_hours(minutes, round_up_from.clamp(1, 60));
+    let written = written.trim_start_matches('=');
+    format!("=IF({now}={before},{written},MAX(0,N({written})+{now}-{before}))")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_employee(
     ws: &mut Worksheet,
@@ -332,20 +356,23 @@ fn write_employee(
         // The hours of the day keep the colour of the day, also on a day with tachograph hours: only the times read from the
         // tachograph are yellow (below).
         let tachograph = entry.tachograph_hours.filter(|hours| *hours > 0.0);
-        match (&entry.code, entry.hours, linked) {
-            (Some(code), _, _) => ws.write_string_with_format(row, col, code, &day.clone().set_bold().set_font_color(Color::RGB(CODE_FONT)))?,
-            (None, hours, Some(text)) => {
-                let text = match tachograph {
+        if let Some(code) = &entry.code {
+            ws.write_string_with_format(row, col, code, &day.clone().set_bold().set_font_color(Color::RGB(CODE_FONT)))?;
+        } else {
+            // What the day shows as the app made it (a formula of Categoria B, a number or nothing), then made to follow the times.
+            let written = match (entry.hours, linked) {
+                (_, Some(text)) => match tachograph {
                     Some(own) => with_tachograph(own, &text),
                     None => text,
-                };
-                // The writer turns an empty result into "0": a blank text keeps non-calculating viewers from showing zeros.
-                let result = Formula::new(text).set_result(hours.map_or_else(|| " ".to_string(), |h| h.to_string()));
-                ws.write_formula_with_format(row, col, result, &day)?
-            }
-            (None, Some(h), None) => ws.write_number_with_format(row, col, h, &day)?,
-            (None, None, None) => ws.write_blank(row, col, &day)?,
-        };
+                },
+                (Some(h), None) => format!("={h}"),
+                (None, None) => "=\"\"".to_string(),
+            };
+            let text = following_times(&written, row, col, times, entry, settings.round_up_from_min);
+            // The writer turns an empty result into "0": a blank text keeps non-calculating viewers from showing zeros.
+            let result = Formula::new(text).set_result(entry.hours.map_or_else(|| " ".to_string(), |h| h.to_string()));
+            ws.write_formula_with_format(row, col, result, &day)?;
+        }
         match entry.night_hours {
             Some(n) => ws.write_number_with_format(row + 1, col, n, &day)?,
             None => ws.write_blank(row + 1, col, &day)?,

@@ -389,10 +389,11 @@ mod tests {
         const WEEKEND: Option<(u8, u8, u8)> = Some((0xC3, 0xD6, 0x9B));
         // The hours of a day are never yellow: the colour of the day.
         assert_eq!(fill(3), None, "Tuesday 3: tachograph and Categoria B, the hours keep the colour of the day");
-        assert!(formula(3).trim_start_matches('=').starts_with("8+N(IF("), "{}", formula(3));
+        // The hours follow the times below them: the formula of the day sits inside the one that adds a change of the times.
+        assert!(formula(3).contains(",8+N(IF("), "{}", formula(3));
         assert_eq!(values.get_value((row, col(3))), Some(&Data::Float(8.0 + own[2])));
         assert_eq!(fill(7), WEEKEND, "Saturday 7: Categoria B only: the green of the weekend");
-        assert!(formula(7).trim_start_matches('=').starts_with("IF("), "{}", formula(7));
+        assert!(formula(7).contains("'Pontaj zilnic'") || formula(7).contains("Pontaj zilnic"), "{}", formula(7));
         assert_eq!(values.get_value((row, col(7))), Some(&Data::Float(own[6])));
         assert_eq!(fill(2), None, "Monday 2: only the tachograph, the hours are not yellow either");
         assert_eq!(values.get_value((row, col(2))), Some(&Data::Float(8.0)));

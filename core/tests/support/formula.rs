@@ -534,6 +534,14 @@ impl<'a> Engine<'a> {
                     Value::Bool(false)
                 }
             }
+            // COUNT counts the numbers among its cells; N turns a number into itself and anything else into 0.
+            "COUNT" => Value::Num(args.iter().flat_map(|a| self.values(a, here)).filter(|v| matches!(v, Value::Num(_))).count() as f64),
+            "N" => Value::Num(match arg(0) {
+                Value::Num(n) => n,
+                Value::Bool(b) => f64::from(u8::from(b)),
+                Value::Error(e) => return Err(e),
+                _ => 0.0,
+            }),
             "ROUND" => Value::Num(excel_round(number(&arg(0))?, number(&arg(1))? as i32)),
             "INT" => Value::Num(number(&arg(0))?.floor()),
             "MOD" => {
