@@ -12,7 +12,7 @@
 use chrono::{Duration, NaiveDate};
 
 use super::model::{Sheet, TachographSpan};
-use crate::timesheet::{find_person, Employee, Timesheet};
+use crate::timesheet::{Employee, Timesheet};
 
 /// The periods of work on the card of one person in one month: the joined periods of each day (what the card shows), or the
 /// times written for the day when the card has none (a day typed by hand).
@@ -29,14 +29,14 @@ fn spans_of(employee: &Employee, year: i32, month: u32) -> Vec<TachographSpan> {
 }
 
 /// Gives every driver of the sheet his periods on the tachograph (the months beside this one included, for the drives at the
-/// turn of the month) and the name he has there, found by [`find_person`]; a driver who is on no report gets none, so a report
-/// taken out of the app stops explaining anything.
-pub fn attach(sheet: &mut Sheet, months: &[&Timesheet]) {
+/// turn of the month) and the name he has there, found by [`crate::people::find`] (the names the office linked first); a driver
+/// who is on no report gets none, so a report taken out of the app stops explaining anything.
+pub fn attach(sheet: &mut Sheet, months: &[&Timesheet], links: &[crate::people::SamePerson]) {
     for driver in &mut sheet.drivers {
         let mut spans = Vec::new();
         let mut name = String::new();
         for month in months {
-            let Some(at) = find_person(&driver.name, month.employees.iter().map(|e| e.name.as_str())) else { continue };
+            let Some(at) = crate::people::find(links, &driver.name, month.employees.iter().map(|e| e.name.as_str())) else { continue };
             let employee = &month.employees[at];
             spans.extend(spans_of(employee, month.year, month.month));
             if name.is_empty() || (month.year, month.month) == (sheet.year, sheet.month) {
@@ -88,7 +88,7 @@ mod tests {
         let november = month(2026, 11, vec![employee("BALTA IONEL-STEFAN", vec![(4, vec![(868, 1112)]), (8, vec![(1422, 1659)])]), employee("BANU MARIAN", vec![(4, vec![(600, 700)])])]);
         let october = month(2026, 10, vec![employee("BALTA IONEL-STEFAN", vec![(31, vec![(1200, 1300)])])]);
         let mut sheet = Sheet { year: 2026, month: 11, drivers: vec![Driver { id: 1, name: "BALTA STEFAN".into(), ..Default::default() }, Driver { id: 2, name: "Pop Dan".into(), ..Default::default() }], ..Default::default() };
-        attach(&mut sheet, &[&october, &november]);
+        attach(&mut sheet, &[&october, &november], &[]);
         let balta = &sheet.drivers[0];
         assert_eq!(balta.tachograph_name, "BALTA IONEL-STEFAN");
         assert_eq!(
@@ -102,7 +102,7 @@ mod tests {
         );
         assert!(sheet.drivers[1].tachograph.is_empty() && sheet.drivers[1].tachograph_name.is_empty());
         // The report taken out of the app: nothing is left from it.
-        attach(&mut sheet, &[]);
+        attach(&mut sheet, &[], &[]);
         assert!(sheet.drivers[0].tachograph.is_empty() && sheet.drivers[0].tachograph_name.is_empty());
     }
 }

@@ -18,6 +18,11 @@ export const api = {
   removePdf: (timesheet, source, settings) => invoke("remove_pdf", { timesheet, source, settings }),
   /** The one Excel file of a month: the tachograph sheet on screen (or null), Categoria B and the staff as saved. Resolves with the path, or null when cancelled. */
   exportAll: (timesheet, year, month, settings) => invoke("export_all", { timesheet, year, month, settings }),
+  /** Who is in the file of a month: { rows: [{ name, origins: [{ name, group }] }], alike: [[origin, origin]] } (rows that could be one person). */
+  monthPeople: (timesheet, year, month, settings) => invoke("month_people", { timesheet, year, month, settings }),
+  /** The settings with two names linked as one person / with a name taken out of its link. */
+  peopleLink: (settings, a, b) => invoke("people_link", { settings, a, b }),
+  peopleUnlink: (settings, name) => invoke("people_unlink", { settings, name }),
   // Birou, Garaj, Oraș: `group` is "office", "garage" or "city". The people and their plans are in the settings.
   rosterOpen: (group, year, month, settings) => invoke("roster_open", { group, year, month, settings }),
   rosterSave: (group, sheet) => invoke("roster_save", { group, sheet }),

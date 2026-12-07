@@ -13,17 +13,19 @@
 //! [`find_person`]): the hours of a day are the sum. The start and end times read from the tachograph are yellow (for everybody on
 //! the tachograph); the hours of the day, and the times of Categoria B, keep the colour of the day (white, green on weekends).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rust_xlsxwriter::Workbook;
+use serde::Serialize;
 
 use crate::calendar;
 use crate::catb::{self, excel::Book};
 use crate::excel::{build_audit, pontaj_sheet, xlsx_err};
 use crate::settings::Settings;
 use crate::rules::compute_totals;
-use crate::timesheet::{self, display_name, find_person, DayEntry, Employee, Group, Interval, TimeNote, Timesheet};
+use crate::people;
+use crate::timesheet::{self, display_name, DayEntry, Employee, Group, Interval, TimeNote, Timesheet};
 use crate::{Error, Result};
 
 /// What goes into the file of a month.
@@ -44,10 +46,55 @@ impl Parts<'_> {
     }
 }
 
-/// The people of the first sheet; for each one, the position of the driver in the Categoria B sheets (when he is one).
+/// The people of the first sheet; for each one, the position of the driver in the Categoria B sheets (when he is one) and the
+/// names he has in the lists he comes from.
 struct Assembled {
     sheet: Timesheet,
     catb_at: Vec<Option<usize>>,
+    origins: Vec<Vec<Origin>>,
+}
+
+/// A name as one list writes it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Origin {
+    pub name: String,
+    pub group: Group,
+}
+
+/// A row of the first sheet: the name it has in the file and the names it was put together from (more than one when a person is
+/// on several lists, written the same, found alike or linked by the office).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub name: String,
+    pub origins: Vec<Origin>,
+}
+
+/// Who is on the first sheet of the month and where each row comes from (no Excel is written).
+pub fn rows(parts: &Parts, settings: &Settings) -> Vec<Row> {
+    let book = parts.catb.map(|sheet| Book::new(sheet, settings));
+    let Assembled { sheet, origins, .. } = assemble(parts, settings, book.as_ref());
+    sheet.employees.into_iter().zip(origins).map(|(employee, origins)| Row { name: employee.name, origins }).collect()
+}
+
+/// Two rows that could be one person written differently: a name of each has the same family name ([`people::alike`]). Two rows
+/// that both come from the tachograph are left out: two cards are two people.
+pub fn alike_rows(rows: &[Row]) -> Vec<(Origin, Origin)> {
+    let from_card = |row: &Row| row.origins.iter().any(|o| o.group.is_tachograph());
+    let mut pairs = Vec::new();
+    for (i, a) in rows.iter().enumerate() {
+        for b in &rows[i + 1..] {
+            if from_card(a) && from_card(b) {
+                continue;
+            }
+            let pair = a.origins.iter().flat_map(|x| b.origins.iter().map(move |y| (x, y))).find(|(x, y)| people::alike(&x.name, &y.name));
+            if let Some((x, y)) = pair {
+                pairs.push((x.clone(), y.clone()));
+            }
+        }
+    }
+    pairs
 }
 
 fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assembled {
@@ -62,13 +109,23 @@ fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assemble
 
     let working_days = calendar::working_days(parts.year, parts.month);
     let norm_hours = working_days as i32 * settings.hours_per_day;
-    let mut people: Vec<(Employee, Option<usize>)> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut add = |people: &mut Vec<(Employee, Option<usize>)>, employee: Employee, catb_index: Option<usize>, warnings: &mut Vec<String>| {
-        if seen.insert(display_name(&employee.name, true)) {
-            people.push((employee, catb_index));
-        } else {
-            warnings.push(format!("{} este pe mai multe liste (tahograf, Categoria B, birou/garaj/oraș): în pontaj apare o singură dată.", employee.name));
+    // Names written the same, or linked by the office as one person, are one row (see [`people::key`]).
+    let links = &settings.same_people;
+    let mut people: Vec<(Employee, Option<usize>, Vec<Origin>)> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let add = |people: &mut Vec<(Employee, Option<usize>, Vec<Origin>)>, seen: &mut HashMap<String, usize>, employee: Employee, catb_index: Option<usize>, warnings: &mut Vec<String>| {
+        let origin = Origin { name: employee.name.clone(), group: employee.group };
+        match seen.get(&people::key(links, &employee.name)) {
+            None => {
+                seen.insert(people::key(links, &employee.name), people.len());
+                people.push((employee, catb_index, vec![origin]));
+            }
+            Some(&at) => {
+                let first = &people[at].0.name;
+                let also = if display_name(first, true) == display_name(&employee.name, true) { String::new() } else { format!(" (și ca {})", employee.name) };
+                warnings.push(format!("{first}{also} este pe mai multe liste (tahograf, Categoria B, birou/garaj/oraș): în pontaj apare o singură dată."));
+                people[at].2.push(origin);
+            }
         }
     };
     for employee in tachograph.map(|t| t.employees.as_slice()).unwrap_or_default() {
@@ -76,31 +133,42 @@ fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assemble
         let group = if settings.is_tir(&employee.name) { Group::Tir } else { Group::Tachograph };
         // Every time of a tachograph day is the tachograph's: yellow in the file.
         let days = employee.days.iter().map(|day| DayEntry { tachograph_intervals: day.intervals.len(), ..day.clone() }).collect();
-        add(&mut people, Employee { group, days, ..employee.clone() }, None, &mut warnings);
+        add(&mut people, &mut seen, Employee { group, days, ..employee.clone() }, None, &mut warnings);
     }
     if let Some(book) = book {
         for (index, employee) in book.timesheet(settings).employees.into_iter().enumerate() {
             // A tachograph driver who also drove on Categoria B: one row with both (the category D hours are the tachograph's).
             // The card has the whole name, the API often one first name less ("BALTA IONEL-STEFAN" / "BALTA STEFAN").
             let free: Vec<usize> = (0..people.len()).filter(|&at| people[at].1.is_none() && people[at].0.group.is_tachograph()).collect();
-            let twin = find_person(&employee.name, free.iter().map(|&at| people[at].0.name.as_str())).map(|i| free[i]);
+            let twin = people::find(links, &employee.name, free.iter().map(|&at| people[at].0.name.as_str())).map(|i| free[i]);
             if let Some(at) = twin {
                 let merged = both(&people[at].0, &employee, norm_hours, settings);
                 let also = if display_name(&employee.name, true) == display_name(&merged.name, true) { String::new() } else { format!(" (în Categoria B: {})", display_name(&employee.name, false)) };
                 warnings.push(format!("{}{also} a lucrat și pe tahograf (categoria D), și pe Categoria B: apare o singură dată, cu orele de pe tahograf pe galben.", merged.name));
-                people[at] = (merged, Some(index));
+                // The Categoria B name is the same person from now on: a staff list that writes him like Categoria B finds this row.
+                seen.insert(people::key(links, &employee.name), at);
+                let mut origins = std::mem::take(&mut people[at].2);
+                origins.push(Origin { name: employee.name.clone(), group: employee.group });
+                people[at] = (merged, Some(index), origins);
             } else {
-                add(&mut people, employee, Some(index), &mut warnings);
+                add(&mut people, &mut seen, employee, Some(index), &mut warnings);
             }
         }
     }
     for employee in &parts.staff {
-        add(&mut people, employee.clone(), None, &mut warnings);
+        add(&mut people, &mut seen, employee.clone(), None, &mut warnings);
     }
     // Alphabetical like the payroll file; the sort is stable, so the order of the sources decides between equal names.
     people.sort_by(|a, b| a.0.name.cmp(&b.0.name));
 
-    let (employees, catb_at) = people.into_iter().unzip();
+    let mut employees = Vec::with_capacity(people.len());
+    let mut catb_at = Vec::with_capacity(people.len());
+    let mut origins = Vec::with_capacity(people.len());
+    for (employee, at, from) in people {
+        employees.push(employee);
+        catb_at.push(at);
+        origins.push(from);
+    }
     let sheet = Timesheet {
         company: tachograph.map(|t| t.company.clone()).unwrap_or_default(),
         location: tachograph.map(|t| t.location.clone()).unwrap_or_default(),
@@ -114,7 +182,7 @@ fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assemble
         notices: tachograph.map(|t| t.notices.clone()).unwrap_or_default(),
         sources: tachograph.map(|t| t.sources.clone()).unwrap_or_default(),
     };
-    Assembled { sheet, catb_at }
+    Assembled { sheet, catb_at, origins }
 }
 
 fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
@@ -171,7 +239,7 @@ pub fn suggested_file_name(parts: &Parts, settings: &Settings) -> String {
 /// Writes the workbook of the month with everybody in it.
 pub fn write_xlsx(parts: &Parts, settings: &Settings, path: &Path) -> Result<()> {
     let book = parts.catb.map(|sheet| Book::new(sheet, settings));
-    let Assembled { sheet, catb_at } = assemble(parts, settings, book.as_ref());
+    let Assembled { sheet, catb_at, .. } = assemble(parts, settings, book.as_ref());
     if sheet.employees.is_empty() {
         return Err(Error::new(format!("Nu este nimeni de pus în pontajul lunii {:02}.{}.", parts.month, parts.year)));
     }
@@ -300,6 +368,37 @@ mod tests {
         assert!(assembled.sheet.warnings.iter().any(|w| w.contains("BALTA IONEL-STEFAN") && w.contains("BALTA STEFAN")), "{:?}", assembled.sheet.warnings);
     }
 
+    /// Names nothing finds alike on its own, linked by the office: Categoria B to the tachograph is one row with both (like Balta),
+    /// a garage name to the same person is that row too; the rows tell which names they are made of.
+    #[test]
+    fn names_the_office_linked_are_one_row_in_the_file() {
+        let mut settings = settings();
+        let tachograph = people(&["Saiu Ionut-Stefan"], Group::Tachograph, 2026, 11, &settings);
+        let body = r#"{"data":[{"driver_id":8,"driver_name":"SAYU STEFAN","trip":{"type":"eco","id":"eco-8"},"route":{"from":"Aeroport Otopeni Bucuresti","to":"Constanta"},"departure":"2026-11-07 09:00","duration_minutes":180}]}"#;
+        let sheet = catb::apply_download(None, 2026, 11, &catb::api::parse_rows(body).unwrap(), "x", &settings);
+        let garage = people(&["Saiu Stefan", "Mecanic Dan"], Group::Garage, 2026, 11, &settings);
+        let parts = Parts { year: 2026, month: 11, tachograph: Some(&tachograph), catb: Some(&sheet), staff: garage.employees };
+        let listed = |settings: &Settings| rows(&parts, settings).into_iter().map(|row| (row.name, row.origins.len())).collect::<Vec<_>>();
+        assert_eq!(listed(&settings), [("MECANIC DAN".to_string(), 1), ("SAIU IONUT-STEFAN".to_string(), 1), ("SAIU STEFAN".to_string(), 1), ("SAYU STEFAN".to_string(), 1)], "not linked: three rows for him");
+        // The garage name looks like the card's (same family name); the misspelt one of the API does not.
+        let alike: Vec<(String, String)> = alike_rows(&rows(&parts, &settings)).into_iter().map(|(a, b)| (a.name, b.name)).collect();
+        assert_eq!(alike, [("SAIU IONUT-STEFAN".to_string(), "SAIU STEFAN".to_string())]);
+
+        people::link(&mut settings.same_people, "SAYU STEFAN", "Saiu Ionut-Stefan");
+        people::link(&mut settings.same_people, "Saiu Stefan", "Saiu Ionut-Stefan");
+        let together = rows(&parts, &settings);
+        assert_eq!(together.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["MECANIC DAN", "SAIU IONUT-STEFAN"]);
+        let groups: Vec<Group> = together[1].origins.iter().map(|o| o.group).collect();
+        assert_eq!(groups, [Group::Tachograph, Group::CatB, Group::Garage]);
+        assert!(alike_rows(&together).is_empty(), "nothing left to link");
+        let book = Book::new(&sheet, &settings);
+        let assembled = assemble(&parts, &settings, Some(&book));
+        let saiu = assembled.sheet.employees.iter().position(|e| e.name == "SAIU IONUT-STEFAN").unwrap();
+        assert_eq!(assembled.catb_at[saiu], Some(0), "his Categoria B hours are in his row");
+        assert_eq!(assembled.sheet.employees[saiu].days[6].hours.map(|h| h >= 3.0), Some(true), "Saturday 7: the trip of Categoria B");
+        assert!(assembled.sheet.warnings.iter().any(|w| w.contains("SAIU IONUT-STEFAN") && w.contains("SAIU STEFAN") && w.contains("o singură dată")), "{:?}", assembled.sheet.warnings);
+    }
+
     #[test]
     fn in_the_file_the_times_of_balta_on_4_november_add_up_to_the_hours_of_the_day() {
         use calamine::{open_workbook, Data, Reader, Xlsx};
@@ -318,7 +417,7 @@ mod tests {
             {"driver_id":7,"driver_name":"BALTA STEFAN","trip":{"type":"eco","id":"eco-3"},"route":{"from":"Aeroport Otopeni Bucuresti","to":"Constanta"},"departure":"2026-11-04 20:30","duration_minutes":240}
         ]}"#;
         let mut sheet = catb::apply_download(None, 2026, 11, &catb::api::parse_rows(body).unwrap(), "x", &settings);
-        catb::attach_tachograph(&mut sheet, &[&tachograph]);
+        catb::attach_tachograph(&mut sheet, &[&tachograph], &[]);
         catb::recompute(&mut sheet, &settings);
         let parts = Parts { year: 2026, month: 11, tachograph: Some(&tachograph), catb: Some(&sheet), staff: Vec::new() };
         let path = std::env::temp_dir().join(format!("pontaj-combined-balta-{}.xlsx", std::process::id()));

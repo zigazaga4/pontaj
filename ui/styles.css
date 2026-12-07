@@ -562,4 +562,17 @@ td.sum.night, td.sum.leave, td.sum.absences, td.sum.overtime { background: #fafb
 .form .field { margin-bottom: 6px; }
 .form-error { color: var(--danger); font-weight: 600; }
 .export-warning { display: flex; flex-direction: column; gap: 10px; }
+/* Aceeași persoană (people.js): the names of one person in the lists of the month. */
+.same-people { display: flex; flex-direction: column; gap: 14px; }
+.same-section h4 { margin: 0 0 4px; font-size: 13px; }
+.same-section > .muted { margin: 0 0 6px; font-size: 12px; }
+.same-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.same-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--border, #e3e7ef); border-radius: 8px; }
+.same-list li > .btn.primary { margin-left: auto; }
+.same-name { display: inline-flex; align-items: baseline; gap: 4px; }
+.same-name small { color: var(--muted); font-size: 11px; }
+.same-eq { color: var(--muted); }
+.same-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.same-pick select { flex: 1 1 200px; min-width: 0; }
+.same-pick .form-error { flex-basis: 100%; margin: 0; }
 .export-warning .data-table td, .export-warning .data-table th { padding: 5px 8px; }

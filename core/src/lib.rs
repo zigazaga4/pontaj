@@ -7,6 +7,7 @@ pub mod excel;
 pub mod history;
 pub mod leave;
 pub mod pdf;
+pub mod people;
 pub mod pontaj_file;
 pub mod roster;
 pub mod rules;

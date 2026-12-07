@@ -133,16 +133,57 @@ fn ask_xlsx_path(app: &AppHandle, file_name: String) -> Option<PathBuf> {
 #[tauri::command]
 async fn export_all(app: AppHandle, timesheet: Option<Timesheet>, year: i32, month: u32, settings: Settings) -> CmdResult<Option<String>> {
     blocking(move || {
-        let tachograph = match timesheet.filter(|t| (t.year, t.month) == (year, month)) {
-            Some(on_screen) => Some(on_screen),
-            None => history::open(&history_dir(&app)?, year, month, &settings).map_err(|e| e.to_string())?,
-        };
-        let catb_sheet = open_catb(&app, year, month, &settings)?;
-        let staff = roster::open_employees(&roster_dir(&app)?, year, month, &settings).map_err(|e| e.to_string())?;
+        let (tachograph, catb_sheet, staff) = month_lists(&app, timesheet, year, month, &settings)?;
         let parts = combined::Parts { year, month, tachograph: tachograph.as_ref(), catb: catb_sheet.as_ref(), staff };
         let Some(path) = ask_xlsx_path(&app, combined::suggested_file_name(&parts, &settings)) else { return Ok(None) };
         combined::write_xlsx(&parts, &settings, &path).map_err(|e| e.to_string())?;
         Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
+/// What the file of a month is made of: the tachograph month (the one on the screen when it is this month, else the one kept on
+/// this computer), Categoria B and the office, garage and city staff as they are saved.
+fn month_lists(app: &AppHandle, timesheet: Option<Timesheet>, year: i32, month: u32, settings: &Settings) -> CmdResult<(Option<Timesheet>, Option<catb::Sheet>, Vec<pontaj_core::timesheet::Employee>)> {
+    let tachograph = match timesheet.filter(|t| (t.year, t.month) == (year, month)) {
+        Some(on_screen) => Some(on_screen),
+        None => history::open(&history_dir(app)?, year, month, settings).map_err(|e| e.to_string())?,
+    };
+    let catb_sheet = open_catb(app, year, month, settings)?;
+    let staff = roster::open_employees(&roster_dir(app)?, year, month, settings).map_err(|e| e.to_string())?;
+    Ok((tachograph, catb_sheet, staff))
+}
+
+/// The people of the file of a month: each row with the names it is made of, and the rows that could be one person.
+#[derive(Serialize)]
+struct MonthPeople {
+    rows: Vec<combined::Row>,
+    alike: Vec<(combined::Origin, combined::Origin)>,
+}
+
+/// The settings with two names linked as one person (see `pontaj_core::people`).
+#[tauri::command]
+fn people_link(mut settings: Settings, a: String, b: String) -> Settings {
+    pontaj_core::people::link(&mut settings.same_people, &a, &b);
+    settings
+}
+
+/// The settings with a name taken out of the person it was linked to.
+#[tauri::command]
+fn people_unlink(mut settings: Settings, name: String) -> Settings {
+    pontaj_core::people::unlink(&mut settings.same_people, &name);
+    settings
+}
+
+/// Who is in the file of a month (for linking the names of one person); no Excel is written.
+#[tauri::command]
+async fn month_people(app: AppHandle, timesheet: Option<Timesheet>, year: i32, month: u32, settings: Settings) -> CmdResult<MonthPeople> {
+    blocking(move || {
+        let (tachograph, catb_sheet, staff) = month_lists(&app, timesheet, year, month, &settings)?;
+        let parts = combined::Parts { year, month, tachograph: tachograph.as_ref(), catb: catb_sheet.as_ref(), staff };
+        let rows = combined::rows(&parts, &settings);
+        let alike = combined::alike_rows(&rows);
+        Ok(MonthPeople { rows, alike })
     })
     .await
 }
@@ -206,7 +247,7 @@ fn attach_tachograph(app: &AppHandle, sheet: &mut catb::Sheet, settings: &Settin
     let (year, month) = (sheet.year, sheet.month);
     let around = [if month == 1 { (year - 1, 12) } else { (year, month - 1) }, (year, month), if month == 12 { (year + 1, 1) } else { (year, month + 1) }];
     let months: Vec<Timesheet> = around.into_iter().filter_map(|(y, m)| history::open(&dir, y, m, settings).ok().flatten()).collect();
-    catb::attach_tachograph(sheet, &months.iter().collect::<Vec<_>>());
+    catb::attach_tachograph(sheet, &months.iter().collect::<Vec<_>>(), &settings.same_people);
 }
 
 /// The months saved on this computer, newest first.
@@ -388,6 +429,9 @@ pub fn run() {
             recalculate,
             remove_pdf,
             export_all,
+            month_people,
+            people_link,
+            people_unlink,
             roster_open,
             roster_save,
             roster_regenerate,

@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::catb::CatbSettings;
 use crate::leave::LeavePlan;
+use crate::people::SamePerson;
 use crate::roster::{Plan, StaffMember};
 use crate::time::parse_hm;
 use crate::timesheet::display_name;
@@ -108,6 +109,9 @@ pub struct Settings {
     /// Leaves written down in advance, for Categoria B and for the office, garage and city staff (see [`crate::leave`]).
     #[serde(deserialize_with = "lenient_list")]
     pub leaves: Vec<LeavePlan>,
+    /// Names the office linked as one person (the lists write some people differently; see [`crate::people`]).
+    #[serde(deserialize_with = "lenient_list")]
+    pub same_people: Vec<SamePerson>,
 }
 
 impl Default for Settings {
@@ -135,6 +139,7 @@ impl Default for Settings {
             tir_drivers: crate::roster::seed::tir_drivers(),
             roster: crate::roster::seed::staff(),
             leaves: Vec::new(),
+            same_people: Vec::new(),
         }
     }
 }

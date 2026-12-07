@@ -12,6 +12,7 @@ import { GROUPS, createRoster } from "./roster.js";
 import { isTir, tirToggle, withTir } from "./tir.js";
 import { createAutosave } from "./autosave.js";
 import { showDialog } from "./dialog.js";
+import { openSamePeople } from "./people.js";
 import { monthTitle, savedMonthList } from "./saved_months.js";
 import { hoursText, signed, MONTHS } from "./time.js";
 
@@ -458,6 +459,14 @@ async function exportExcel() {
   }
 }
 
+/** The names of one person, for the month the Excel file is for (Categoria B's month while no tachograph month is open). */
+async function openPeople() {
+  const when = exportMonth() ?? catb.month();
+  if (!when) return;
+  await roster.flush();
+  await openSamePeople({ ...when, timesheet: state.sheet, settings: state.settings, onSettings: onSettingsChange });
+}
+
 function openSettings(open) {
   $("#settings-panel").hidden = !open;
   if (open) renderSettings($("#settings-form"), state.settings, onSettingsChange);
@@ -490,6 +499,7 @@ async function init() {
   $("#btn-add-empty").addEventListener("click", addViaDialog);
   $("#btn-export").addEventListener("click", exportExcel);
   $("#btn-settings").addEventListener("click", () => openSettings($("#settings-panel").hidden));
+  $("#btn-people").addEventListener("click", openPeople);
   $("#btn-close-settings").addEventListener("click", () => openSettings(false));
   document.querySelectorAll("#modes .mode").forEach((button) => button.addEventListener("click", () => setMode(button.dataset.mode)));
   const idle = () => state.mode === "pdf" && !state.sheet && $("#overlay").hidden; // nothing open, nothing loading: safe to restart
