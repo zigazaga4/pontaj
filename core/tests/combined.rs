@@ -99,7 +99,7 @@ fn everybody_is_on_the_first_sheet_in_alphabetical_order_with_the_colour_of_the_
     let colors: Vec<(u8, u8, u8)> = listed.iter().map(|(row, _)| name_color(&path, *row)).collect();
     assert_eq!(colors, [white, yellow, white, white, white, white, green]);
 
-    // The norm: the month's for the staff and the tachograph, the ceiling of Categoria B (weekdays, holidays included) for its drivers.
+    // The norm: the same for everybody, the 20 working days of November (30 November, a holiday, left out of the ceiling of Categoria B too).
     let engine = Engine::new(&workbook);
     let norm_of = |name: &str| {
         let (row, _) = listed.iter().find(|(_, n)| display_name(n, true) == name).unwrap();
@@ -107,7 +107,7 @@ fn everybody_is_on_the_first_sheet_in_alphabetical_order_with_the_colour_of_the_
     };
     assert!(norm_of("BIROU ANA").starts_with("MAX(0,160-"), "{}", norm_of("BIROU ANA"));
     assert!(norm_of("ANDREI VASILE").starts_with("MAX(0,160-"));
-    assert!(norm_of("ALFA DOI").starts_with("MAX(0,168-"), "{}", norm_of("ALFA DOI"));
+    assert!(norm_of("ALFA DOI").starts_with("MAX(0,160-"), "{}", norm_of("ALFA DOI"));
 
     // The hours of the Categoria B drivers are the ones of the file Categoria B writes alone, day by day.
     let alone_path = temp("alone");

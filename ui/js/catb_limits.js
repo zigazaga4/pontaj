@@ -48,7 +48,7 @@ export function askDriverLimits(driver, limit, general) {
   const body = h("div", { class: "form" },
     h("p", { class: "muted" }, `Orele pe care ${driver.name} le poate lucra. Gol = regula generală. Se aplică în toate lunile.`),
     field("Ore pe săptămână", week, `Timpul în cursă dintr-o săptămână (7 zile de la 1 ale lunii). Peste el apare avertisment. 0 = fără limită. General: ${general.weekMin > 0 ? `${hoursText(general.weekMin)} ore` : "fără limită"} (Reguli → Categoria B).`),
-    field("Ore pe lună", month, `Plafonul lui lunar: orele din pontaj peste el apar ca depășire, cu zile propuse de scos. General luna aceasta: ${hoursText(general.monthMin)} ore (8 ore × ${general.weekdays} zile luni–vineri).`),
+    field("Ore pe lună", month, `Plafonul lui lunar: orele din pontaj peste el apar ca depășire, cu zile propuse de scos. General luna aceasta: ${hoursText(general.monthMin)} ore (8 ore × ${general.weekdays} zile luni–vineri, fără sărbători).`),
     error);
   const read = () => {
     const values = { weekMaxMin: parseLimitHours(week.value), monthMaxMin: parseLimitHours(month.value) };

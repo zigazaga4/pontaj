@@ -1,7 +1,7 @@
 //! The hours a driver may work, set for him alone (the "⚙" next to a driver): how many hours in a week and how many in a month.
 //! The list is in the settings ([`CatbSettings::driver_limits`]), so it holds for every month, past and future. A limit that
 //! is not set follows the general rule: the week checks against `week_max_active_min` (40 h on trips), the month against the
-//! monthly ceiling (8 h × the Mon–Fri days, holidays included).
+//! monthly ceiling (8 h × the Mon–Fri days, holidays left out).
 
 use serde::{Deserialize, Serialize};
 

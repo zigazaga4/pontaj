@@ -699,7 +699,7 @@ export function renderCatbDriver(container, ctx) {
             ? chip("Normă de la angajare", duration(driver.capMin), { title: `${NEW_HIRE_TITLE} Plafonul general: ${duration(sheet.capMin)}. Orele pe lună setate în ⚙ Opțiuni au întâietate.` })
             : driver.capMin !== sheet.capMin
               ? chip("Plafon propriu", duration(driver.capMin), { title: `Orele pe lună setate pentru ${driver.name} (⚙ Opțiuni). Plafonul general: ${duration(sheet.capMin)}.` })
-              : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (sărbătorile incluse)` }),
+              : chip("Plafon", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore (fără sărbători)` }),
         t.overMin > 0 ? chip("Depășire", duration(t.overMin), { tone: "bad" }) : null,
         chip("Estimare plată", `~${lei(t.payTotal)} lei`, { title: `Curse ${lei(t.payLegs)} · exterioare ${lei(t.payExterior)} · staționare ${lei(t.payStation)}. Orientativ.` })),
       h("button", { class: "btn small", onclick: addTrip }, "＋ Adaugă cursă"),

@@ -267,7 +267,7 @@ export function createCatb({ getSettings, saveSettings }) {
       h("div", { class: "title" }, h("h2", {}, `${MONTHS[sheet.month - 1]} ${sheet.year}`), h("span", {}, "Categoria B · curse din API")),
       chip("Șoferi", drivers.length),
       ...(newHires ? [chip("Angajați noi", newHires, { tone: "new", title: `${NEW_HIRE_TITLE}${sheet.knownBefore?.checkedAt ? ` Verificat la ${sheet.knownBefore.checkedAt}.` : ""}` })] : []),
-      chip("Plafon lunar", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore, sărbătorile incluse` }),
+      chip("Plafon lunar", duration(sheet.capMin), { title: `${sheet.weekdays} zile luni–vineri × 8 ore, fără sărbători` }),
       chip("Total ore", duration(sum((d) => d.totals.totalMin)), {
         title: "Orele din curse, cu timpul adăugat în orele de plecare și de sosire ale zilelor (o oră pe cursă regulată, fără ca o zi să treacă de 8 ore). Staționarea nu intră aici.",
       }),
@@ -632,7 +632,7 @@ export function createCatb({ getSettings, saveSettings }) {
     return h("div", { class: "export-warning" },
       over.length
         ? [
-            h("p", {}, h("b", {}, `${over.length} ${over.length === 1 ? "șofer depășește" : "șoferi depășesc"} plafonul lunar`), `(general ${duration(state.sheet.capMin)} ore: 8 ore × ${state.sheet.weekdays} zile luni–vineri, cu sărbătorile; cine are ore pe lună setate în ⚙ e judecat după ele). Pontajul nu ar trebui să-l depășească.`),
+            h("p", {}, h("b", {}, `${over.length} ${over.length === 1 ? "șofer depășește" : "șoferi depășesc"} plafonul lunar`), `(general ${duration(state.sheet.capMin)} ore: 8 ore × ${state.sheet.weekdays} zile luni–vineri, fără sărbători; cine are ore pe lună setate în ⚙ e judecat după ele). Pontajul nu ar trebui să-l depășească.`),
             h("table", { class: "data-table" },
               h("thead", {}, h("tr", {}, ["Șofer", "Ore în pontaj", "Plafon", "Depășire", "Propuneri"].map((t) => h("th", {}, t)))),
               h("tbody", {}, over.map((d) => h("tr", {}, h("td", { class: "left" }, d.name), h("td", {}, duration(d.totals.totalMin)), h("td", {}, duration(d.capMin ?? state.sheet.capMin)), h("td", { class: "bad" }, `+${duration(d.totals.overMin)}`), h("td", {}, `${d.proposals.length}`))))),

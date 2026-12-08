@@ -19,7 +19,7 @@ use crate::timesheet::month_days;
 
 /// An empty sheet for a month.
 pub fn new_sheet(year: i32, month: u32) -> Sheet {
-    Sheet { year, month, days: month_days(year, month), weekdays: calendar::weekdays_in_month(year, month), ..Default::default() }
+    Sheet { year, month, days: month_days(year, month), weekdays: calendar::working_days(year, month), ..Default::default() }
 }
 
 fn from_row(row: &ApiRow) -> Trip {

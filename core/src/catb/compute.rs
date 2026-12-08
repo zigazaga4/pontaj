@@ -36,7 +36,7 @@ pub fn recompute(sheet: &mut Sheet, settings: &Settings) {
     // Drivers taken out of the pontaj leave the sheet (and come back when they leave the list) before anything is counted.
     hidden::apply(sheet, &settings.catb.hidden_drivers);
     sheet.days = month_days(sheet.year, sheet.month);
-    sheet.weekdays = calendar::weekdays_in_month(sheet.year, sheet.month);
+    sheet.weekdays = calendar::working_days(sheet.year, sheet.month);
     sheet.cap_min = monthly_cap_min(sheet.year, sheet.month, settings);
     newcomers::mark(sheet);
     let (year, month) = (sheet.year, sheet.month);
@@ -46,15 +46,15 @@ pub fn recompute(sheet: &mut Sheet, settings: &Settings) {
     sheet.drivers.sort_by_cached_key(|d| d.name.to_lowercase());
 }
 
-/// The most a driver may be booked in a month: `hours_per_day` × the Mon–Fri days, legal holidays included.
+/// The most a driver may be booked in a month: `hours_per_day` × the Mon–Fri days, legal holidays left out.
 pub fn monthly_cap_min(year: i32, month: u32, settings: &Settings) -> i32 {
     cap_min_from(year, month, 1, settings)
 }
 
 /// The ceiling of the days from `first_day` to the end of the month: `hours_per_day` × their Mon–Fri days, legal holidays
-/// included (the norm of a new employee, who started on `first_day`).
+/// left out (the norm of a new employee, who started on `first_day`).
 pub fn cap_min_from(year: i32, month: u32, first_day: u32, settings: &Settings) -> i32 {
-    calendar::weekdays_from(year, month, first_day) as i32 * settings.hours_per_day * 60
+    calendar::working_days_from(year, month, first_day) as i32 * settings.hours_per_day * 60
 }
 
 /// The first day of the month the driver worked: the first day with a trip or with hours.
@@ -1397,10 +1397,11 @@ mod tests {
     }
 
     #[test]
-    fn the_monthly_ceiling_counts_every_weekday() {
+    fn the_monthly_ceiling_leaves_the_holidays_out() {
         let settings = Settings::default();
         assert_eq!(monthly_cap_min(2026, 10, &settings), 176 * 60);
-        assert_eq!(monthly_cap_min(2026, 11, &settings), 168 * 60);
+        // 30 November is a Monday and a holiday: 20 days, not 21.
+        assert_eq!(monthly_cap_min(2026, 11, &settings), 160 * 60);
     }
 
     #[test]

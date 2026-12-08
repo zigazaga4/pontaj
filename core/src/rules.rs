@@ -42,7 +42,29 @@ fn abs_min(date: NaiveDate, epoch: NaiveDate, min: i32) -> i64 {
     (date - epoch).num_days() * DAY as i64 + min as i64
 }
 
-/// Groups activity blocks into shifts and books each on its main day.
+/// One shift from its blocks (sorted, at least one), booked on the day with most work.
+fn shift_of(group: &[&Segment]) -> Shift {
+    let mut work_per_day: BTreeMap<NaiveDate, i32> = BTreeMap::new();
+    for seg in group {
+        *work_per_day.entry(seg.date).or_default() += seg.work;
+    }
+    // Most work wins; on a tie the earliest day (BTreeMap order + strict >).
+    let day = work_per_day.iter().fold((group[0].date, i32::MIN), |best, (d, w)| if *w > best.1 { (*d, *w) } else { best }).0;
+    let rel = |seg: &Segment, min: i32| min + (seg.date - day).num_days() as i32 * DAY;
+    Shift {
+        day,
+        start: group.iter().map(|s| rel(s, s.start)).min().unwrap_or(0),
+        end: group.iter().map(|s| rel(s, s.end)).max().unwrap_or(0),
+        work: group.iter().map(|s| s.work).sum(),
+        night_work: group.iter().map(|s| s.night_work).sum(),
+        rest: group.iter().map(|s| s.rest).sum(),
+        blocks: group.iter().map(|s| Interval { start: rel(s, s.start), end: rel(s, s.end) }).collect(),
+    }
+}
+
+/// Groups activity blocks into shifts and books each on its main day. A run of blocks longer than a day (left on the 23rd at
+/// 08:00, back on the 24th at 19:00) is not one shift: written on one day, its start would read as a time of that day. Each
+/// calendar day of it is a shift of its own, with the times and the work of that day.
 pub fn shifts(segments: &[Segment], merge_gap_min: i32) -> Vec<Shift> {
     let Some(epoch) = segments.iter().map(|s| s.date).min() else { return Vec::new() };
     let mut sorted: Vec<&Segment> = segments.iter().collect();
@@ -61,26 +83,14 @@ pub fn shifts(segments: &[Segment], merge_gap_min: i32) -> Vec<Shift> {
 
     groups
         .into_iter()
-        .map(|group| {
-            let mut work_per_day: BTreeMap<NaiveDate, i32> = BTreeMap::new();
-            for seg in &group {
-                *work_per_day.entry(seg.date).or_default() += seg.work;
+        .flat_map(|group| {
+            let from = group.iter().map(|s| abs_min(s.date, epoch, s.start)).min().unwrap_or(0);
+            let to = group.iter().map(|s| abs_min(s.date, epoch, s.end)).max().unwrap_or(0);
+            if to - from <= DAY as i64 {
+                return vec![shift_of(&group)];
             }
-            // Most work wins; on a tie the earliest day (BTreeMap order + strict >).
-            let day = work_per_day
-                .iter()
-                .fold((group[0].date, i32::MIN), |best, (d, w)| if *w > best.1 { (*d, *w) } else { best })
-                .0;
-            let rel = |seg: &Segment, min: i32| min + (seg.date - day).num_days() as i32 * DAY;
-            Shift {
-                day,
-                start: group.iter().map(|s| rel(s, s.start)).min().unwrap_or(0),
-                end: group.iter().map(|s| rel(s, s.end)).max().unwrap_or(0),
-                work: group.iter().map(|s| s.work).sum(),
-                night_work: group.iter().map(|s| s.night_work).sum(),
-                rest: group.iter().map(|s| s.rest).sum(),
-                blocks: group.iter().map(|s| Interval { start: rel(s, s.start), end: rel(s, s.end) }).collect(),
-            }
+            // The blocks are sorted, so the ones of a date are together.
+            group.chunk_by(|a, b| a.date == b.date).map(shift_of).collect()
         })
         .collect()
 }
@@ -403,6 +413,30 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].day.format("%d").to_string(), "14");
         assert_eq!(list[0].start, hm("23:05") - DAY);
+    }
+
+    #[test]
+    fn a_run_longer_than_a_day_keeps_each_time_on_its_own_day() {
+        // Left on the 23rd at 08:00 and back on the 24th at 19:00, the card's rows touching at midnight: the 08:00 belongs to the
+        // 23rd, not to the 24th (where most of the work is).
+        let rows = [seg(23, "08:00", "0:00", "9:00", "0:00"), seg(24, "0:00", "19:00", "11:00", "4:00")];
+        let list = shifts(&rows, 30);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].day.format("%d").to_string(), list[0].start, list[0].end, list[0].work), ("23".into(), hm("08:00"), DAY, hm("9:00")));
+        assert_eq!((list[1].day.format("%d").to_string(), list[1].start, list[1].end, list[1].work), ("24".into(), 0, hm("19:00"), hm("11:00")));
+
+        let s = Settings { interval_mode: IntervalMode::Card, ..Settings::default() };
+        let sheet = sheet_with(rows.to_vec(), &s);
+        assert_eq!((day(&sheet, 23).hours, ivs(&day(&sheet, 23).intervals)), (Some(9.0), vec![("08:00".into(), "00:00".into())]));
+        assert_eq!((day(&sheet, 24).hours, ivs(&day(&sheet, 24).intervals)), (Some(11.0), vec![("00:00".into(), "19:00".into())]));
+        assert!(day(&sheet, 24).intervals.iter().all(|i| i.start >= 0), "nothing of the 23rd on the 24th");
+        let grid = sheet_with(rows.to_vec(), &Settings::default());
+        assert_eq!(ivs(&day(&grid, 23).intervals)[0].0, "08:00");
+        assert!(day(&grid, 24).intervals.iter().all(|i| i.start >= 0));
+
+        // A night shift is still one shift, on the day with most work.
+        let night = shifts(&[seg(20, "17:23", "0:00", "3:16", "0:29"), seg(21, "0:00", "2:28", "2:28", "2:28")], 30);
+        assert_eq!(night.len(), 1);
     }
 
     #[test]

@@ -216,7 +216,7 @@ pub(super) fn sort_drivers(sheet: &Sheet, settings: &Settings) -> Sheet {
 
 /// The month's sheet as a timesheet, drivers in alphabetical order like the payroll file (a stable sort on the name the
 /// sheet shows: [`sort_drivers`] gives the same order to the other sheets of the workbook). The norm is the monthly
-/// ceiling of Categoria B (8 hours × the Monday–Friday days, holidays included).
+/// ceiling of Categoria B (8 hours × the Monday–Friday days, holidays left out).
 pub(super) fn to_timesheet(sheet: &Sheet, settings: &Settings) -> Timesheet {
     // No tachograph report here: the night is always measured on the written times, and the times are never made up on a
     // grid (the card style only takes the segments of the day, which are its trips).

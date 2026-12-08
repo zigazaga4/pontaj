@@ -352,7 +352,7 @@ fn summary(ws: &mut Worksheet, sheet: &Sheet, settings: &Settings, blocks: &[Opt
             Some(at) => format!("Curse descărcate din API la {at}, cu modificările făcute în aplicație."),
             None => "Curse introduse în aplicație.".to_string(),
         },
-        format!("Plafon lunar: {} ore × {} zile (luni–vineri, sărbătorile legale incluse) = {}.", settings.hours_per_day, sheet.weekdays, fmt_duration(sheet.cap_min)),
+        format!("Plafon lunar: {} ore × {} zile (luni–vineri, fără sărbătorile legale) = {}.", settings.hours_per_day, sheet.weekdays, fmt_duration(sheet.cap_min)),
         format!(
             "Orele de lucru sunt timpul cât a fost în cursă (plus timpul adăugat, explicat mai jos). Staționarea (așteptarea la Otopeni între două curse regulate) se arată separat, ca informație, și nu intră în total; pauza (șoferul e acasă, în Constanța) nu se numără deloc. De la {} de staționare se avertizează că probabil a plecat și s-a întors mai târziu.",
             fmt_duration(cfg.station_warn_min)

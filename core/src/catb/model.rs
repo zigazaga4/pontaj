@@ -459,7 +459,7 @@ pub struct Sheet {
     /// When the trips were last downloaded.
     pub fetched_at: Option<String>,
     pub days: Vec<DayInfo>,
-    /// Mon–Fri days of the month, holidays included.
+    /// Mon–Fri days of the month, holidays left out.
     pub weekdays: u32,
     /// Monthly ceiling: 8 hours × `weekdays`, in minutes.
     pub cap_min: i32,

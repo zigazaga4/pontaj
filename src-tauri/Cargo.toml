@@ -1,6 +1,6 @@
 [package]
 name = "pontaj"
-version = "0.7.20"
+version = "0.7.21"
 description = "Pontaj automat din rapoarte de tahograf"
 edition = "2021"
 

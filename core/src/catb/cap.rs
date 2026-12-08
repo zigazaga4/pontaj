@@ -1,4 +1,4 @@
-//! Suggestions for a driver who is over the monthly ceiling (8 h × the Mon–Fri days, holidays included).
+//! Suggestions for a driver who is over the monthly ceiling (8 h × the Mon–Fri days, holidays left out).
 //!
 //! Only suggestions: the office decides. The waiting between trips is not work time, so it is not in the hours and there is
 //! nothing to shorten there: the only way to come under the ceiling is to take whole days out, weekend and holiday days

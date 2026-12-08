@@ -120,9 +120,9 @@ mod tests {
         assert!(!vechi.new_hire && vechi.cap_min == Some(sheet.cap_min));
         assert!(nou.new_hire);
         assert_eq!(vechi.started, None);
-        // He started on Tuesday 17 November: 17–20, 23–27 and 30 are 10 days Monday–Friday, 8 hours each.
+        // He started on Tuesday 17 November: 17–20 and 23–27 are 9 working days (30 is a holiday), 8 hours each.
         assert_eq!(nou.started, Some(day(2026, 11, 17)));
-        assert_eq!(nou.cap_min, Some(10 * 8 * 60), "the ceiling of the days from his start");
+        assert_eq!(nou.cap_min, Some(9 * 8 * 60), "the ceiling of the days from his start");
         assert_eq!(nou.totals.over_min, 0);
         assert!(nou.alerts.iter().any(|a| a.code == "new_hire" && a.text.contains("17.11.2026")));
 
@@ -130,10 +130,10 @@ mod tests {
         let timesheet = super::super::pontaj::to_timesheet(&sheet, &Settings::default());
         let employee = timesheet.employees.iter().find(|e| e.name.to_lowercase().contains("nou")).unwrap();
         assert!(employee.new_hire);
-        assert_eq!(employee.norm_hours, Some(80));
+        assert_eq!(employee.norm_hours, Some(72));
         assert_eq!(employee.days.iter().filter(|d| d.not_employed).map(|d| d.day).collect::<Vec<_>>(), (1..=16).collect::<Vec<_>>());
         assert!(employee.totals.worked > 0.0);
-        assert_eq!(employee.totals.not_worked, 80.0 - employee.totals.worked, "only the hours of the days from his start are asked");
+        assert_eq!(employee.totals.not_worked, 72.0 - employee.totals.worked, "only the hours of the days from his start are asked");
         let old = timesheet.employees.iter().find(|e| e.name.to_lowercase().contains("vechi")).unwrap();
         assert!(!old.new_hire && old.totals.not_worked > 100.0, "the others keep the norm of the month");
     }
@@ -157,7 +157,7 @@ mod tests {
             let range = book.worksheet_range(&name).unwrap();
             let texts = texts(&range);
             tagged += texts.iter().filter(|t| t.contains("ANGAJAT NOU") || t.contains("angajat nou")).count();
-            from_start += texts.iter().filter(|t| t.contains("angajat nou din 17.11.2026: normă de la data începerii (80:00)")).count();
+            from_start += texts.iter().filter(|t| t.contains("angajat nou din 17.11.2026: normă de la data începerii (72:00)")).count();
         }
         std::fs::remove_dir_all(&dir).ok();
         assert!(tagged >= 2, "the pontaj and the summary's remarks say it: {tagged}");

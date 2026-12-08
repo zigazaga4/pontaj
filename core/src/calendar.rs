@@ -54,25 +54,17 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
     (next - first).num_days() as u32
 }
 
-/// Mon–Fri days that are not legal holidays.
+/// Mon–Fri days that are not legal holidays. A driver's monthly hours must stay within 8 h × this too.
 pub fn working_days(year: i32, month: u32) -> u32 {
+    working_days_from(year, month, 1)
+}
+
+/// Mon–Fri days of the month from `first_day` to its end that are not legal holidays (0 when `first_day` is past the end).
+pub fn working_days_from(year: i32, month: u32, first_day: u32) -> u32 {
     let holidays = legal_holidays(year);
-    (1..=days_in_month(year, month))
-        .filter_map(|d| NaiveDate::from_ymd_opt(year, month, d))
-        .filter(|date| !is_weekend(*date) && !holidays.iter().any(|(h, _)| h == date))
-        .count() as u32
-}
-
-/// Mon–Fri days of the month, legal holidays included. A driver's monthly hours must stay within 8 h × this.
-pub fn weekdays_in_month(year: i32, month: u32) -> u32 {
-    weekdays_from(year, month, 1)
-}
-
-/// Mon–Fri days of the month from `first_day` to its end, legal holidays included (0 when `first_day` is past the end).
-pub fn weekdays_from(year: i32, month: u32, first_day: u32) -> u32 {
     (first_day.max(1)..=days_in_month(year, month))
         .filter_map(|d| NaiveDate::from_ymd_opt(year, month, d))
-        .filter(|date| !is_weekend(*date))
+        .filter(|date| !is_weekend(*date) && !holidays.iter().any(|(h, _)| h == date))
         .count() as u32
 }
 
@@ -128,10 +120,11 @@ mod tests {
     }
 
     #[test]
-    fn weekdays_count_the_holidays_too() {
-        assert_eq!(weekdays_in_month(2026, 10), 22);
-        // 30 November 2026 is a Monday and a holiday: it stays in the count (21), while `working_days` drops it (20).
-        assert_eq!(weekdays_in_month(2026, 11), 21);
+    fn working_days_leave_the_holidays_out() {
+        assert_eq!(working_days(2026, 10), 22);
+        // 30 November 2026 is a Monday and a holiday: 20 working days, not 21.
         assert_eq!(working_days(2026, 11), 20);
+        // From the 23rd: 23–27 and the 30th, a holiday → 5.
+        assert_eq!(working_days_from(2026, 11, 23), 5);
     }
 }
