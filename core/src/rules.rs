@@ -1,7 +1,8 @@
 //! The pontaj rules: how raw tachograph activity becomes timesheet hours.
 //!
 //! 1. Consecutive activity blocks (also across midnight) form one shift; the
-//!    shift belongs to the calendar day holding most of its working time.
+//!    shift belongs to the calendar day it started on (a run longer than a
+//!    day is cut at midnight, see [`shifts`]).
 //! 2. Daily hours = working time rounded to whole hours (`round_up_from_min`).
 //! 3. Two work intervals on a `slot_min` grid: one from the (rounded) first
 //!    start, one ending at the (rounded) last end, each half of the hours.
@@ -14,8 +15,6 @@
 //! Everything is derived from `Employee::activities`, so editing a scanned row
 //! and calling [`recompute`] updates the whole sheet; manual day edits (hours,
 //! night, intervals, absence codes) survive the recalculation.
-
-use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 
@@ -42,14 +41,10 @@ fn abs_min(date: NaiveDate, epoch: NaiveDate, min: i32) -> i64 {
     (date - epoch).num_days() * DAY as i64 + min as i64
 }
 
-/// One shift from its blocks (sorted, at least one), booked on the day with most work.
+/// One shift from its blocks (sorted, at least one), booked on the day it started: left on the 23rd at 08:00 and back on the
+/// 24th at 07:00 is a shift of the 23rd, 08:00 to 07:00, even when most of the work was after midnight.
 fn shift_of(group: &[&Segment]) -> Shift {
-    let mut work_per_day: BTreeMap<NaiveDate, i32> = BTreeMap::new();
-    for seg in group {
-        *work_per_day.entry(seg.date).or_default() += seg.work;
-    }
-    // Most work wins; on a tie the earliest day (BTreeMap order + strict >).
-    let day = work_per_day.iter().fold((group[0].date, i32::MIN), |best, (d, w)| if *w > best.1 { (*d, *w) } else { best }).0;
+    let day = group[0].date;
     let rel = |seg: &Segment, min: i32| min + (seg.date - day).num_days() as i32 * DAY;
     Shift {
         day,
@@ -62,10 +57,11 @@ fn shift_of(group: &[&Segment]) -> Shift {
     }
 }
 
-/// Groups activity blocks into shifts and books each on its main day. A run of blocks longer than a day (left on the 23rd at
-/// 08:00, back on the 24th at 19:00) is not one shift: written on one day, its start would read as a time of that day. Each
-/// calendar day of it is a shift of its own, with the times and the work of that day.
-pub fn shifts(segments: &[Segment], merge_gap_min: i32) -> Vec<Shift> {
+/// Groups activity blocks into shifts and books each on the day it started. A run of blocks longer than a day (left on the 23rd
+/// at 08:00, back on the 24th at 19:00) is not one shift: written on one day, its end would read as a time of that same day.
+/// Each calendar day of it is a shift of its own, with the times and the work of that day. So is a shift that started before
+/// `month_start` (the evening of the last day of the month before): its part in the month stays in the month.
+pub fn shifts(segments: &[Segment], merge_gap_min: i32, month_start: Option<NaiveDate>) -> Vec<Shift> {
     let Some(epoch) = segments.iter().map(|s| s.date).min() else { return Vec::new() };
     let mut sorted: Vec<&Segment> = segments.iter().collect();
     sorted.sort_by_key(|s| abs_min(s.date, epoch, s.start));
@@ -86,7 +82,8 @@ pub fn shifts(segments: &[Segment], merge_gap_min: i32) -> Vec<Shift> {
         .flat_map(|group| {
             let from = group.iter().map(|s| abs_min(s.date, epoch, s.start)).min().unwrap_or(0);
             let to = group.iter().map(|s| abs_min(s.date, epoch, s.end)).max().unwrap_or(0);
-            if to - from <= DAY as i64 {
+            let across_months = month_start.is_some_and(|first| group[0].date < first && group.iter().any(|s| s.date >= first));
+            if to - from <= DAY as i64 && !across_months {
                 return vec![shift_of(&group)];
             }
             // The blocks are sorted, so the ones of a date are together.
@@ -254,7 +251,7 @@ fn place_activities(employee: &mut Employee, first: NaiveDate, merge_gap_min: i3
         entry.last_end = None;
         entry.segments.clear();
     }
-    for shift in shifts(&employee.activities, merge_gap_min) {
+    for shift in shifts(&employee.activities, merge_gap_min, Some(first)) {
         let idx = (shift.day - first).num_days();
         let Some(entry) = usize::try_from(idx).ok().and_then(|i| employee.days.get_mut(i)) else {
             notices.push(format!(
@@ -401,18 +398,58 @@ mod tests {
     }
 
     #[test]
-    fn cross_midnight_shift_goes_to_the_day_with_most_work() {
+    fn cross_midnight_shift_goes_to_the_day_it_started() {
         // Driver B, 20.09 17:23–0:00 (3:16) + 21.09 0:00–2:28 (2:28) → one shift on the 20th.
-        let list = shifts(&[seg(20, "17:23", "0:00", "3:16", "0:29"), seg(21, "0:00", "2:28", "2:28", "2:28")], 30);
+        let list = shifts(&[seg(20, "17:23", "0:00", "3:16", "0:29"), seg(21, "0:00", "2:28", "2:28", "2:28")], 30, None);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].day.format("%d").to_string(), "20");
         assert_eq!(list[0].work, hm("5:44"));
         assert_eq!(round_hours(list[0].work, 20), 6);
-        // Driver C, 13.09 23:05–0:00 (0:07) + 14.09 0:00–3:00, 3:00–4:55 → booked on the 14th.
-        let list = shifts(&[seg(13, "23:05", "0:00", "0:07", "0:07"), seg(14, "0:00", "3:00", "1:08", "1:08"), seg(14, "3:00", "4:55", "1:55", "1:55")], 30);
+        // Driver C, 13.09 23:05–0:00 (0:07) + 14.09 0:00–3:00, 3:00–4:55 → on the 13th, when he left, ending at 04:55 the next day.
+        let list = shifts(&[seg(13, "23:05", "0:00", "0:07", "0:07"), seg(14, "0:00", "3:00", "1:08", "1:08"), seg(14, "3:00", "4:55", "1:55", "1:55")], 30, None);
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].day.format("%d").to_string(), "14");
-        assert_eq!(list[0].start, hm("23:05") - DAY);
+        assert_eq!(list[0].day.format("%d").to_string(), "13");
+        assert_eq!((list[0].start, list[0].end), (hm("23:05"), hm("4:55") + DAY));
+    }
+
+    #[test]
+    fn each_shift_starts_on_its_own_day() {
+        // Lache Ionel, November: left on the 18th at 17:33, back on the 19th at 08:35 (most of the work after midnight), then out
+        // again on the 19th from 17:38 to 22:00. The 17:33 is a time of the 18th, not of the 19th.
+        let rows = [seg(18, "17:33", "0:00", "4:00", "0:00"), seg(19, "0:00", "08:35", "6:16", "6:16"), seg(19, "17:38", "22:00", "4:00", "0:00")];
+        let s = Settings { interval_mode: IntervalMode::Card, ..Settings::default() };
+        let sheet = sheet_with(rows.to_vec(), &s);
+        assert_eq!(ivs(&day(&sheet, 18).intervals), vec![("17:33".into(), "08:35".into())]);
+        assert_eq!(day(&sheet, 18).hours, Some(10.0));
+        assert_eq!(ivs(&day(&sheet, 19).intervals), vec![("17:38".into(), "22:00".into())]);
+        assert_eq!(day(&sheet, 19).hours, Some(4.0));
+        // The grid style starts the day at the time he left too.
+        let grid = sheet_with(rows.to_vec(), &Settings::default());
+        assert_eq!(ivs(&day(&grid, 18).intervals)[0].0, "17:30");
+        assert!(day(&grid, 19).intervals.iter().all(|i| i.start >= 0), "nothing of the 18th on the 19th");
+
+        // Two night shifts (Sidor Marius, 24→25 and 25→26 November) are two days, not two periods of the 25th.
+        let nights = sheet_with(vec![seg(24, "20:43", "0:00", "3:00", "0:00"), seg(25, "0:00", "04:59", "4:30", "4:30"), seg(25, "19:46", "0:00", "4:00", "0:00"), seg(26, "0:00", "03:43", "3:30", "3:30")], &s);
+        assert_eq!(ivs(&day(&nights, 24).intervals), vec![("20:43".into(), "04:59".into())]);
+        assert_eq!(ivs(&day(&nights, 25).intervals), vec![("19:46".into(), "03:43".into())]);
+        assert_eq!(day(&nights, 26).hours, None);
+    }
+
+    #[test]
+    fn a_shift_from_the_last_evening_of_the_month_before_keeps_its_part_in_the_month() {
+        // 30 September 22:00 → 1 October 06:00, in the October sheet: the hours after midnight stay on the 1st.
+        let mut late = seg(30, "22:00", "0:00", "2:00", "0:00");
+        late.date = NaiveDate::from_ymd_opt(2026, 9, 30).unwrap();
+        let mut early = seg(1, "0:00", "06:00", "6:00", "6:00");
+        early.date = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+        let mut second = seg(2, "08:00", "16:00", "8:00", "0:00");
+        second.date = NaiveDate::from_ymd_opt(2026, 10, 2).unwrap();
+        let mut sheet = sheet_with(vec![early, second], &Settings::default());
+        sheet.employees[0].activities.push(late);
+        recompute(&mut sheet, &Settings::default());
+        assert_eq!((sheet.year, sheet.month), (2026, 10));
+        assert_eq!(day(&sheet, 1).hours, Some(6.0));
+        assert_eq!(sheet.notices.len(), 1, "the two hours of September are told: {:?}", sheet.notices);
     }
 
     #[test]
@@ -420,7 +457,7 @@ mod tests {
         // Left on the 23rd at 08:00 and back on the 24th at 19:00, the card's rows touching at midnight: the 08:00 belongs to the
         // 23rd, not to the 24th (where most of the work is).
         let rows = [seg(23, "08:00", "0:00", "9:00", "0:00"), seg(24, "0:00", "19:00", "11:00", "4:00")];
-        let list = shifts(&rows, 30);
+        let list = shifts(&rows, 30, None);
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].day.format("%d").to_string(), list[0].start, list[0].end, list[0].work), ("23".into(), hm("08:00"), DAY, hm("9:00")));
         assert_eq!((list[1].day.format("%d").to_string(), list[1].start, list[1].end, list[1].work), ("24".into(), 0, hm("19:00"), hm("11:00")));
@@ -434,8 +471,8 @@ mod tests {
         assert_eq!(ivs(&day(&grid, 23).intervals)[0].0, "08:00");
         assert!(day(&grid, 24).intervals.iter().all(|i| i.start >= 0));
 
-        // A night shift is still one shift, on the day with most work.
-        let night = shifts(&[seg(20, "17:23", "0:00", "3:16", "0:29"), seg(21, "0:00", "2:28", "2:28", "2:28")], 30);
+        // A night shift is still one shift.
+        let night = shifts(&[seg(20, "17:23", "0:00", "3:16", "0:29"), seg(21, "0:00", "2:28", "2:28", "2:28")], 30, None);
         assert_eq!(night.len(), 1);
     }
 
