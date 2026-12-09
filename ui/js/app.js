@@ -14,6 +14,7 @@ import { createAutosave } from "./autosave.js";
 import { showDialog } from "./dialog.js";
 import { openSamePeople } from "./people.js";
 import { monthTitle, savedMonthList } from "./saved_months.js";
+import { createPeriod } from "./period.js";
 import { hoursText, signed, MONTHS } from "./time.js";
 
 /** The three steps, in the order the user goes through them. */
@@ -40,8 +41,26 @@ const MODES = ["pdf", "catb", ...Object.keys(GROUPS)];
 // `months`: the months read from PDFs and kept on this computer (the sheet on screen is saved there by itself).
 const state = { settings: null, sheet: null, months: [], selected: null, tab: "scanned", emp: 0, kind: "tachograph", view: null, mode: "pdf", focusDate: null };
 
-const catb = createCatb({ getSettings: () => state.settings, saveSettings: persistSettings });
-const roster = createRoster({ getSettings: () => state.settings, saveSettings: persistSettings });
+// One month for the whole app: every tab shows it and the Excel file is made for it.
+const period = createPeriod();
+const catb = createCatb({ getSettings: () => state.settings, saveSettings: persistSettings, month: period.get() });
+const roster = createRoster({ getSettings: () => state.settings, saveSettings: persistSettings, month: period.get() });
+
+/** The "Luna" and "Anul" pickers at the top, for the whole app. */
+function renderPeriod() {
+  $("#period").replaceChildren(h("span", { class: "period-label", title: "Luna pentru care se face pontajul: tahograf, Categoria B, Birou, Garaj, Oraș și Excelul" }, "Pontaj pe"), ...period.fields());
+}
+
+/** The tachograph follows the month of the app: the month kept on this computer opens, else the screen to add its PDFs. */
+async function showTachographMonth({ year, month }) {
+  if (state.sheet?.year === year && state.sheet?.month === month) return;
+  const kept = state.months.find((m) => !m.broken && m.year === year && m.month === month);
+  if (kept) return openSaved(kept, { switchMode: false });
+  await flushPending();
+  if (period.get().year !== year || period.get().month !== month) return; // another month was chosen meanwhile
+  Object.assign(state, { sheet: null, selected: null, tab: "scanned", emp: 0, view: null });
+  render();
+}
 
 const basename = (path) => path.split(/[\\/]/).pop();
 
@@ -65,8 +84,9 @@ let restored = false;
 async function restoreLastMonth() {
   if (restored || state.sheet) return;
   restored = true;
-  const last = state.months.find((m) => !m.broken);
-  if (last) await openSaved(last);
+  const { year, month } = period.get();
+  const kept = state.months.find((m) => !m.broken && m.year === year && m.month === month);
+  if (kept) await openSaved(kept);
 }
 
 /** Switches between the tachograph PDFs, the Categoria B (API) pontaj and the office, garage and city staff. */
@@ -86,7 +106,6 @@ function setMode(mode) {
   $("#empty").hidden = true;
   $("#workspace").hidden = true;
   $("#btn-clear").hidden = true;
-  $("#btn-export").disabled = false;
   if (mode === "catb") catb.show();
   else roster.show(mode);
 }
@@ -147,7 +166,11 @@ async function loadFiles(paths) {
     if (!sameMonth || state.emp >= sheet.employees.length) Object.assign(state, { tab: "scanned", emp: 0, selected: null });
     render();
     await refreshMonths();
-    toast(`${sheet.employees.length} șoferi încărcați. Verifică datele citite, apoi treci la pontaj.`, { kind: "ok", timeout: 4000 });
+    // PDFs of another month take the whole app to their month.
+    const moved = period.get().year !== sheet.year || period.get().month !== sheet.month;
+    const note = moved ? ` Luna pontajului s-a schimbat la ${monthTitle(sheet)}, luna PDF-urilor, pentru toate filele.` : "";
+    toast(`${sheet.employees.length} șoferi încărcați. Verifică datele citite, apoi treci la pontaj.${note}`, { kind: "ok", timeout: moved ? 8000 : 4000 });
+    await period.set(sheet.year, sheet.month);
   } catch (err) {
     toast(String(err), { kind: "error", timeout: 0 });
   } finally {
@@ -209,7 +232,6 @@ function render() {
   const has = !!state.sheet;
   $("#empty").hidden = has;
   $("#workspace").hidden = !has;
-  $("#btn-export").disabled = !has;
   $("#btn-clear").hidden = !has;
   if (!has) return renderSaved();
   renderSummary();
@@ -365,6 +387,7 @@ async function removePdf(name) {
 
 /** The list of kept months, as the empty screen shows it. */
 function renderSaved() {
+  $("#empty-month").textContent = `Pentru ${monthTitle(period.get()).toLowerCase()} nu sunt încă PDF-uri de tahograf. Adaugă-le sau alege altă lună sus.`;
   $("#saved").hidden = !state.months.length;
   $("#saved-list").replaceChildren(savedMonthList({ months: state.months, onOpen: openSaved, onDelete: deleteSaved }));
 }
@@ -380,10 +403,15 @@ async function refreshMonths() {
   else renderSaved();
 }
 
-async function openSaved(month) {
-  if (state.mode !== "pdf") setMode("pdf");
+/**
+ * Opens a tachograph month kept on this computer; the whole app goes to that month. `switchMode`: false when the month is opened
+ * because the month of the app changed (the tab in front stays).
+ */
+async function openSaved(month, { switchMode = true } = {}) {
+  if (switchMode && state.mode !== "pdf") setMode("pdf");
   restored = true;
-  busy("Se deschide luna…");
+  const quiet = state.mode !== "pdf";
+  if (!quiet) busy("Se deschide luna…");
   try {
     await flushPending();
     const sheet = await api.pdfOpen(month.year, month.month, state.settings);
@@ -391,13 +419,16 @@ async function openSaved(month) {
       toast("Luna aceasta nu mai este în memorie.", { kind: "warn" });
       return await refreshMonths();
     }
+    // Opened for the month of the app, which has changed again meanwhile: that other month opens instead.
+    if (!switchMode && (period.get().year !== month.year || period.get().month !== month.month)) return;
     Object.assign(state, { sheet, tab: "scanned", emp: 0, selected: null });
     render();
   } catch (err) {
     toast(String(err), { kind: "error", timeout: 0 });
   } finally {
-    busy(null);
+    if (!quiet) busy(null);
   }
+  await period.set(month.year, month.month);
 }
 
 /** Forgets a kept month after asking (the PDFs and the Excel files of the person are not touched). Resolves true when it is gone. */
@@ -442,11 +473,8 @@ function renderWarnings() {
   box.replaceChildren(h("b", {}, "Atenție"), h("ul", {}, list.map((w) => h("li", {}, w))));
 }
 
-/** The month the Excel file is for: the one of the tab in front (null while a tachograph month is not loaded). */
-function exportMonth() {
-  if (state.mode === "pdf") return state.sheet && { year: state.sheet.year, month: state.sheet.month };
-  return state.mode === "catb" ? catb.month() : roster.month();
-}
+/** The month the Excel file is for: the month of the app. */
+const exportMonth = () => period.get();
 
 /**
  * The one Excel file of the month: the tachograph drivers and the truck drivers (when this is the month loaded from the PDFs),
@@ -471,10 +499,9 @@ async function exportExcel() {
   }
 }
 
-/** The names of one person, for the month the Excel file is for (Categoria B's month while no tachograph month is open). */
+/** The names of one person, for the month the Excel file is for. */
 async function openPeople() {
-  const when = exportMonth() ?? catb.month();
-  if (!when) return;
+  const when = exportMonth();
   await roster.flush();
   await openSamePeople({ ...when, timesheet: state.sheet, settings: state.settings, onSettings: onSettingsChange });
 }
@@ -544,6 +571,12 @@ async function init() {
     toast(`Lista lunilor salvate nu a putut fi citită: ${err}`, { kind: "warn" });
   }
   restored = startup.length > 0;
+  // Every tab follows the month chosen at the top.
+  renderPeriod();
+  period.onChange(renderPeriod);
+  period.onChange(showTachographMonth);
+  period.onChange(({ year, month }) => catb.goTo(year, month));
+  period.onChange(({ year, month }) => roster.goTo(year, month));
   const remembered = localStorage.getItem("pontaj.mode");
   setMode(startup.length || !MODES.includes(remembered) ? "pdf" : remembered);
   // Categoria B opens its last month even behind another tab: the check for new employees runs once at every start.

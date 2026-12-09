@@ -23,13 +23,14 @@
       <button class="mode" data-mode="garage" role="tab">Garaj</button>
       <button class="mode" data-mode="city" role="tab">Oraș</button>
     </div>
+    <div class="period" id="period" aria-label="Luna pontajului"></div>
     <div class="actions">
       <button id="btn-update-ready" class="btn primary" type="button" title="Instalează versiunea nouă; aplicația se repornește" hidden></button>
       <button id="btn-add" class="btn" data-for="pdf">＋ Adaugă PDF-uri</button>
       <button id="btn-clear" class="btn ghost" title="Închide luna de pe ecran; rămâne salvată și o poți deschide din nou" hidden>Închide luna</button>
       <button id="btn-people" class="btn ghost" title="Leagă numele aceleiași persoane, scrisă diferit în tahograf, Categoria B, Birou, Garaj sau Oraș: în Excel apare pe un singur rând">👥 Aceeași persoană</button>
       <button id="btn-settings" class="btn ghost">⚙︎ Reguli</button>
-      <button id="btn-export" class="btn primary" disabled>⬇ Exportă Excel</button>
+      <button id="btn-export" class="btn primary" title="Excelul lunii alese sus: tahograf, Categoria B, Birou, Garaj și Oraș">⬇ Exportă Excel</button>
     </div>
   </header>
 
@@ -59,6 +60,7 @@
         <div class="drop-icon">📄</div>
         <h2>Trage aici rapoartele de tahograf (PDF)</h2>
         <p>„Șablon implicit — Protocol perioadă specială”, unul sau mai multe fișiere pentru aceeași lună.</p>
+        <p class="empty-month" id="empty-month"></p>
         <button id="btn-add-empty" class="btn primary">Alege fișierele…</button>
         <ol class="steps">
           <li><b>1.</b> Adaugi PDF-urile</li>

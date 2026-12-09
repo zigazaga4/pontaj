@@ -8,7 +8,6 @@ import { showDialog } from "./dialog.js";
 import { renderGrid, refreshGrid, renderDetails } from "./grid.js";
 import { chip } from "./catb_driver.js";
 import { askLeaves } from "./leaves.js";
-import { monthFields } from "./month_bar.js";
 import { askHours, canChangeHours, changeText } from "./hours.js";
 import { askShifts, canMoveShifts, moveText } from "./shifts.js";
 import { hhmm, hoursText, MONTHS, parseHm } from "./time.js";
@@ -198,12 +197,13 @@ function askDismissal({ member, day }) {
 }
 
 /**
- * @param {{ getSettings: () => object, saveSettings: (settings: object) => Promise<void> }} host
- * Returns what the page needs: show a group, hide the tab, save, react to changed settings, say which month is open.
+ * @param {{ getSettings: () => object, saveSettings: (settings: object) => Promise<void>, month: { year: number, month: number } }} host
+ * `month`: the month of the whole app to start with (see `period.js`; `goTo` follows it afterwards).
+ * Returns what the page needs: show a group, hide the tab, go to a month, save, react to changed settings, say which month is open.
  */
-export function createRoster({ getSettings, saveSettings }) {
+export function createRoster({ getSettings, saveSettings, month: start }) {
   const today = new Date();
-  const state = { group: "office", year: today.getFullYear(), month: today.getMonth() + 1, sheet: null, selected: null, dirty: false };
+  const state = { group: "office", year: start.year, month: start.month, sheet: null, selected: null, dirty: false };
   let queue = Promise.resolve();
   let saveTimer = null;
 
@@ -421,7 +421,6 @@ export function createRoster({ getSettings, saveSettings }) {
 
   function renderBar() {
     $("#roster-bar").replaceChildren(
-      ...monthFields(state, openMonth, today),
       h("button", { class: "btn", type: "button", title: "Scrie concedii pentru persoanele din această listă, și în avans, pentru luni care nu au început", onclick: openLeaves }, "🌴 Concedii"),
       h("span", { class: "muted" }, "Orele vin din program și intră direct în Excel. Scrie într-o zi doar dacă ceva diferă."));
   }
@@ -524,14 +523,28 @@ export function createRoster({ getSettings, saveSettings }) {
     Object.assign(state, { year, month, sheet: null, selected: null });
     renderAll();
     busy("Se deschide luna…");
+    const group = state.group;
     try {
-      state.sheet = await api.rosterOpen(state.group, year, month, getSettings());
+      const sheet = await api.rosterOpen(group, year, month, getSettings());
+      if (state.year !== year || state.month !== month || state.group !== group) return; // another month or list was chosen meanwhile
+      state.sheet = sheet;
     } catch (err) {
       fail(err);
     } finally {
       busy(null);
     }
     renderAll();
+  }
+
+  /** The month of the app changed: the list on screen opens it; a hidden one opens it when it is shown. */
+  async function goTo(year, month) {
+    if ($("#roster").hidden) {
+      await queue;
+      await flush();
+      Object.assign(state, { year, month, sheet: null, selected: null });
+      return;
+    }
+    await openMonth(year, month);
   }
 
   /** The rules changed (hours per day, night window…): the month is made again from what is saved. */
@@ -562,5 +575,5 @@ export function createRoster({ getSettings, saveSettings }) {
     await flush();
   }
 
-  return { show, hide, flush: saved, settingsChanged, month: () => ({ year: state.year, month: state.month }) };
+  return { show, hide, goTo, flush: saved, settingsChanged, month: () => ({ year: state.year, month: state.month }) };
 }

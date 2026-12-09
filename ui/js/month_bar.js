@@ -1,4 +1,4 @@
-// The "Luna" and "Anul" pickers of a month bar, shared by every tab that works on one month (Categoria B, Birou, Garaj, Oraș).
+// The "Luna" and "Anul" pickers of a month bar (the one month of the whole app, see `period.js`).
 import { h } from "./dom.js";
 import { MONTHS } from "./time.js";
 

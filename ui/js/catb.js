@@ -10,7 +10,6 @@ import { askLeaveConflicts, askLeaves } from "./leaves.js";
 import { flaggedWeeks } from "./catb_weeks.js";
 import { askReconcile } from "./catb_reconcile.js";
 import { askDriverLimits, hasOwn, limitOf, limitText } from "./catb_limits.js";
-import { monthFields } from "./month_bar.js";
 import { duration, lei, MONTHS, signed } from "./time.js";
 
 /** The month on screen is asked from the API again this often (a correction made there shows up without a click). */
@@ -36,13 +35,12 @@ const urgent = (driver) => worryingAlerts(driver).filter((alert) => alert.level 
 const untariffed = (driver) => driver.trips.filter((t) => !t.edit.removed && t.eff.priceNote === "fără tarif").length;
 
 /**
- * @param {{ getSettings: () => object, saveSettings: (settings: object) => Promise<void> }} host
- * Returns the functions the page needs: show/hide the mode, download, export, react to changed settings.
+ * @param {{ getSettings: () => object, saveSettings: (settings: object) => Promise<void>, month: { year: number, month: number } }} host
+ * `month`: the month of the whole app to start with (see `period.js`; `goTo` follows it afterwards).
+ * Returns the functions the page needs: show/hide the mode, go to a month, download, export, react to changed settings.
  */
-export function createCatb({ getSettings, saveSettings }) {
-  const today = new Date();
-  const previous = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const state = { sheet: null, year: previous.getFullYear(), month: previous.getMonth() + 1, saved: [], driverId: null, filter: "", onlyIssues: false, refreshError: null };
+export function createCatb({ getSettings, saveSettings, month: start }) {
+  const state = { sheet: null, year: start.year, month: start.month, saved: [], driverId: null, filter: "", onlyIssues: false, refreshError: null };
   let queue = Promise.resolve();
   let refreshing = false;
   let nextRefreshAt = 0;
@@ -238,7 +236,6 @@ export function createCatb({ getSettings, saveSettings }) {
   function renderBar() {
     const saved = state.saved.some(([y, m]) => y === state.year && m === state.month);
     $("#catb-bar").replaceChildren(
-      ...monthFields(state, openMonth, today),
       h("button", { class: "btn primary", title: "Aduce acum din API ultimele date ale lunii. Corecturile din API (mașină, oră, loc) înlocuiesc datele vechi; ce ai modificat tu rămâne neschimbat.", onclick: fetchMonth }, state.sheet ? "⟳ Actualizează din API" : "⬇ Descarcă din API"),
       h("button", { class: "btn", title: "Scrie concedii în avans pentru șoferi (și pentru luni care nu au început). Dacă API-ul aduce o cursă într-o zi de concediu, ești avertizat.", onclick: openLeaves }, "🌴 Concedii"),
       state.sheet && h("button", { class: "btn", title: "Pentru cazul în care orele au fost schimbate direct în Excel: alegi fișierul Excel și orele din aplicație se aduc la ce scrie în el (vezi mai întâi ce se schimbă).", onclick: reconcileWithExcel }, "⇄ Reglează după Excel"),
@@ -416,7 +413,9 @@ export function createCatb({ getSettings, saveSettings }) {
     renderAll();
     if (!quiet) busy("Se deschide luna…");
     try {
-      state.sheet = await api.catbOpen(year, month, getSettings());
+      const sheet = await api.catbOpen(year, month, getSettings());
+      if (state.year !== year || state.month !== month) return; // another month was chosen meanwhile: that one opens
+      state.sheet = sheet;
       state.driverId = state.sheet?.drivers[0]?.id ?? null;
     } catch (err) {
       fail(err);
@@ -678,7 +677,7 @@ export function createCatb({ getSettings, saveSettings }) {
   }
 
   /**
-   * Opens the last saved month once (at start-up, so that the check for new employees runs whichever tab is on screen). `quiet`:
+   * Opens the month of the app once (at start-up, so that the check for new employees runs whichever tab is on screen). `quiet`:
    * no overlay, the tab is behind another one.
    */
   let loading = null;
@@ -689,8 +688,7 @@ export function createCatb({ getSettings, saveSettings }) {
     loading = (async () => {
       try {
         state.saved = await api.catbMonths();
-        const [year, month] = state.saved[0] ?? [state.year, state.month];
-        await openMonth(year, month, { quiet });
+        await openMonth(state.year, state.month, { quiet });
       } catch (err) {
         fail(err);
         renderAll();
@@ -715,8 +713,19 @@ export function createCatb({ getSettings, saveSettings }) {
     flush();
   }
 
+  /** The month of the app changed: Categoria B opens it too (without an overlay when its tab is not on screen). */
+  async function goTo(year, month) {
+    if (!loading) {
+      Object.assign(state, { year, month });
+      return;
+    }
+    await loading;
+    if (state.year === year && state.month === month) return;
+    await openMonth(year, month, { quiet: $("#catb").hidden });
+  }
+
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => (document.hidden ? flush() : refreshIfDue()));
 
-  return { show, hide, load, fetchMonth, confirmExport, settingsChanged, flush, month: () => ({ year: state.year, month: state.month }) };
+  return { show, hide, load, goTo, fetchMonth, confirmExport, settingsChanged, flush, month: () => ({ year: state.year, month: state.month }) };
 }
