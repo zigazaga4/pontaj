@@ -323,12 +323,24 @@ function renderSummary() {
   );
 }
 
+/** Up to this many PDFs are shown one by one; more are folded into a list that opens over the page instead of pushing it down. */
+const FILES_INLINE = 3;
+
 function renderFiles() {
+  const sources = state.sheet.sources;
+  const chips = sources.map((name) =>
+    h("span", { class: "file", title: name },
+      h("span", { class: "file-name" }, "📄 ", name),
+      h("button", { class: "file-remove", type: "button", title: "Șterge acest PDF din lună", "aria-label": `Șterge ${name}`, onclick: () => removePdf(name) }, "✕")));
+  // The list stays open when it is drawn again (after a PDF is taken out of it).
+  const wasOpen = $("#files .file-list")?.open ?? false;
+  const files = sources.length <= FILES_INLINE
+    ? chips
+    : [h("details", { class: "file-list", open: wasOpen },
+        h("summary", { class: "file", title: "Arată PDF-urile citite în luna aceasta" }, `📄 ${sources.length} PDF-uri citite`),
+        h("div", { class: "file-list-panel" }, ...chips))];
   $("#files").replaceChildren(
-    ...state.sheet.sources.map((name) =>
-      h("span", { class: "file", title: name },
-        h("span", { class: "file-name" }, "📄 ", name),
-        h("button", { class: "file-remove", type: "button", title: "Șterge acest PDF din lună", "aria-label": `Șterge ${name}`, onclick: () => removePdf(name) }, "✕"))),
+    ...files,
     h("button", { class: "btn small saved-button", type: "button", title: "Lunile citite din PDF-uri rămân salvate pe acest calculator", onclick: showSavedMonths }, `Luni salvate (${state.months.length})`),
   );
 }
@@ -513,6 +525,10 @@ async function init() {
   $("#btn-clear").addEventListener("click", closeMonth);
   window.addEventListener("pagehide", () => autosave.flush());
   document.addEventListener("visibilitychange", () => document.hidden && autosave.flush());
+  // The list of the month's PDFs closes on a click anywhere else or on Escape.
+  const closeFileList = () => $("#files .file-list")?.removeAttribute("open");
+  document.addEventListener("click", (event) => !event.target.closest?.(".file-list") && closeFileList());
+  document.addEventListener("keydown", (event) => event.key === "Escape" && closeFileList());
   onFileDrop({
     enter: () => ($("#drop-hint").hidden = false),
     leave: () => ($("#drop-hint").hidden = true),

@@ -80,6 +80,14 @@ main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-remove { border: 0; background: transparent; color: inherit; opacity: 0.55; cursor: pointer; font-size: 12px; line-height: 1; padding: 2px 5px; border-radius: 99px; }
 .file-remove:hover { opacity: 1; background: #fbd5d5; color: #991b1b; }
+/* Many PDFs: one button; the list opens over the page (it does not push the grid down) and scrolls inside. */
+.file-list { position: relative; }
+.file-list > summary { cursor: pointer; list-style: none; padding-right: 10px; font-weight: 600; }
+.file-list > summary::-webkit-details-marker { display: none; }
+.file-list > summary::after { content: " ▾"; }
+.file-list[open] > summary::after { content: " ▴"; }
+.file-list-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; max-width: min(520px, 80vw); max-height: 45vh; overflow: auto; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(15, 23, 42, .18); }
+.file-list-panel .file { max-width: 100%; }
 
 .warnings { background: #fff7e6; border: 1px solid #f5d38a; border-radius: var(--radius); padding: 8px 14px; max-height: 90px; overflow: auto; }
 .warnings ul { margin: 4px 0 0; padding-left: 18px; }
