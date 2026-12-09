@@ -191,9 +191,19 @@ pub(crate) fn recompute_day(entry: &mut DayEntry, s: &Settings) {
         entry.intervals.clear();
         return;
     }
-    let auto = (entry.worked_min > 0).then(|| f64::from(round_hours(entry.worked_min, s.round_up_from_min)));
+    // The drives back put by hand: in order, each from a start to a later end (an end at or before the start runs past midnight).
+    entry.returns.retain(|r| r.end != r.start);
+    for r in &mut entry.returns {
+        while r.end <= r.start {
+            r.end += DAY;
+        }
+    }
+    entry.returns.sort_by_key(|r| r.start);
+    let return_min: i32 = entry.returns.iter().map(|r| r.end - r.start).sum();
+    // Their time counts with the card's (one rounding for the whole day).
+    let auto = (entry.worked_min + return_min > 0).then(|| f64::from(round_hours(entry.worked_min + return_min, s.round_up_from_min)));
     // Typing start/end times on an empty day is enough to give it hours (to the half hour).
-    let typed = entry.override_intervals.as_ref().map(|v| round_to_half(f64::from(v.iter().map(|i| i.end - i.start).sum::<i32>()) / 60.0));
+    let typed = entry.override_intervals.as_ref().map(|v| round_to_half(f64::from(v.iter().map(|i| i.end - i.start).sum::<i32>() + return_min) / 60.0));
     // Hours typed by hand win, a zero included (an explicit "no work" for a day the card shows work on); then the
     // card; then the times typed on an empty day.
     let hours = match entry.override_hours {
@@ -203,17 +213,29 @@ pub(crate) fn recompute_day(entry: &mut DayEntry, s: &Settings) {
     entry.hours = hours;
     // A day set to zero has no times and no night.
     let zero = hours.is_some_and(|h| h <= 0.0);
-    entry.intervals = match (&entry.override_intervals, hours) {
+    // The day's own times stand for the hours without the drives back, which come after them.
+    // Hours from the card stand for the card's own hours (the rounding of the whole day can differ by the drives back); hours
+    // typed by hand for what is left of them after the drives back (less than half an hour left is no time of its own).
+    let own_hours = match entry.override_hours {
+        None if entry.worked_min > 0 => Some(f64::from(round_hours(entry.worked_min, s.round_up_from_min))),
+        _ => hours.map(|h| h - f64::from(return_min) / 60.0).filter(|h| return_min == 0 || *h >= 0.5),
+    }
+    .filter(|h| *h > 0.0);
+    entry.intervals = match (&entry.override_intervals, own_hours) {
         _ if zero => Vec::new(),
         (Some(typed), _) => typed.clone(),
         (None, Some(h)) => day_intervals(entry, h, s),
         (None, None) => Vec::new(),
     };
+    if !zero {
+        entry.intervals.extend(entry.returns.iter().cloned());
+    }
     entry.intervals_off = s.interval_mode == IntervalMode::Grid
+        && entry.returns.is_empty()
         && hours.is_some_and(|h| entry.intervals.iter().map(|i| i.end - i.start).sum::<i32>() != hours_to_min(h));
     entry.night_min = match (s.night_source, entry.worked_min > 0) {
         _ if zero => 0,
-        (NightSource::Card, true) => entry.pdf_night_min,
+        (NightSource::Card, true) => entry.pdf_night_min + night_minutes(&entry.returns, s.night_window()),
         _ => night_minutes(&entry.intervals, s.night_window()),
     };
     let auto_night = (entry.night_min > 0 && entry.night_min >= s.night_threshold_min)
@@ -508,6 +530,32 @@ mod tests {
 
     fn day(sheet: &Timesheet, d: usize) -> &DayEntry {
         &sheet.employees[0].days[d - 1]
+    }
+
+    #[test]
+    fn a_drive_back_put_by_hand_counts_in_the_day_and_comes_after_its_times() {
+        let s = Settings::default();
+        let mut sheet = sheet_with(vec![seg(10, "06:00", "14:00", "7:00", "0:00")], &s);
+        let (card_times, card_night) = (day(&sheet, 10).intervals.clone(), day(&sheet, 10).night_min);
+        // The office puts a drive back from 20:00 to 02:00 (past midnight) on the 10th, and one from 15:00 to 18:00 on the 12th,
+        // a day the card has nothing on.
+        sheet.employees[0].days[9].returns = vec![Interval { start: hm("20:00"), end: hm("2:00") }];
+        sheet.employees[0].days[11].returns = vec![Interval { start: hm("15:00"), end: hm("18:00") }];
+        recompute(&mut sheet, &s);
+        let tenth = day(&sheet, 10);
+        assert_eq!(tenth.hours, Some(13.0), "7 hours of the card and 6 of the drive back");
+        assert_eq!(tenth.own_intervals(), card_times.as_slice(), "the card's times stay as they were");
+        assert_eq!(ivs(&tenth.intervals[card_times.len()..]), vec![("20:00".into(), "02:00".into())], "then the drive back, ending the next day");
+        assert_eq!(tenth.intervals[card_times.len()].end, hm("2:00") + DAY);
+        assert_eq!(tenth.night_min, card_night + 2 * 60, "00:00–02:00 of the drive back is night too");
+        let twelfth = day(&sheet, 12);
+        assert_eq!((twelfth.hours, ivs(&twelfth.intervals), twelfth.own_intervals().len()), (Some(3.0), vec![("15:00".into(), "18:00".into())], 0));
+        // Taken away, the day is the card's again; a day set to zero has no times at all.
+        sheet.employees[0].days[9].returns.clear();
+        sheet.employees[0].days[11].override_hours = Some(0.0);
+        recompute(&mut sheet, &s);
+        assert_eq!((day(&sheet, 10).hours, day(&sheet, 10).intervals.clone()), (Some(7.0), card_times));
+        assert!(day(&sheet, 12).intervals.is_empty() && day(&sheet, 12).own_intervals().is_empty());
     }
 
     #[test]

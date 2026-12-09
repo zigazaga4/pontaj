@@ -245,6 +245,9 @@ td.sum.night, td.sum.leave, td.sum.absences, td.sum.overtime { background: #fafb
 .pair { white-space: nowrap; }
 .pair .dash { color: var(--muted); }
 .pair .cellin { width: 54px; }
+.returns .return-line { display: flex; align-items: center; gap: 2px; }
+.returns .return-line + .return-line, .returns .return-line + .icon-btn { margin-top: 2px; }
+.returns .icon-btn.slot.add { white-space: nowrap; }
 
 .scan-row.manual-row td:first-child { box-shadow: inset 3px 0 0 var(--manual); }
 .scan-row.outside { opacity: .55; }

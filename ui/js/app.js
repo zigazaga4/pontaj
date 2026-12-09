@@ -249,7 +249,7 @@ function renderDrivers() {
     h("h3", {}, state.kind === "tir" ? "Șoferi de tir" : "Șoferi"),
     ...state.sheet.employees.flatMap((emp, i) => {
       if (!inKind(emp)) return [];
-      const edited = emp.activities.filter((a) => a.manual).length + emp.days.filter((d) => d.overrideHours != null || d.overrideNight != null || d.overrideIntervals || d.code).length;
+      const edited = emp.activities.filter((a) => a.manual).length + emp.days.filter((d) => d.overrideHours != null || d.overrideNight != null || d.overrideIntervals || d.code || d.returns?.length).length;
       return h("div", { class: "driver-row has-tir" },
         h("button", { class: `driver ${i === state.emp ? "active" : ""}`, onclick: () => selectDriver(i) },
           h("b", {}, emp.name),

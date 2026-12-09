@@ -20,8 +20,17 @@ const cardRange = (entry) => entry.cardIntervals.map((s) => `${hhmm(s.start)}–
 
 const sumMin = (list) => list.reduce((sum, i) => sum + i.end - i.start, 0);
 
+/** The drives back put by hand on the day (the app never makes them up). */
+const returnsOf = (entry) => entry.returns ?? [];
+
+/** The day's own times: the written ones without the drives back, which the sheet puts after them. */
+const ownIntervals = (entry) => entry.intervals.slice(0, Math.max(0, entry.intervals.length - returnsOf(entry).length));
+
 /** The break between the first two written intervals (minutes; negative if they overlap), or null with fewer than two. */
-const pauseOf = (entry) => (entry.intervals.length >= 2 ? entry.intervals[1].start - entry.intervals[0].end : null);
+const pauseOf = (entry) => {
+  const own = ownIntervals(entry);
+  return own.length >= 2 ? own[1].start - own[0].end : null;
+};
 
 const pauseText = (min) => (min < 0 ? signed(min) : duration(min));
 
@@ -32,11 +41,105 @@ const pauseText = (min) => (min < 0 ? signed(min) : duration(min));
  */
 function intervalsEdit(list, entry, settings) {
   const follow = settings.intervalMode !== "card" || entry.hours == null;
-  const hours = list.length === 0 ? { overrideHours: 0 } : follow ? { overrideHours: sumMin(list) / 60 } : {};
+  // The hours follow the times plus the drives back of the day, which keep counting.
+  const back = sumMin(returnsOf(entry));
+  const hours = list.length === 0 ? { overrideHours: back / 60 } : follow ? { overrideHours: (sumMin(list) + back) / 60 } : {};
   return { overrideIntervals: list.length ? list : null, ...hours, code: null };
 }
 
-const hasEdits = (e) => e.overrideHours != null || e.overrideNight != null || !!e.overrideIntervals || !!e.code;
+const hasEdits = (e) => e.overrideHours != null || e.overrideNight != null || !!e.overrideIntervals || !!e.code || returnsOf(e).length > 0;
+
+/** Minutes typed as an end, put after `start` (an end at or before the start is the next day). */
+const endAfter = (start, end) => {
+  while (end <= start) end += DAY;
+  return end;
+};
+
+/**
+ * The drives back of a day (întoarceri), put by hand only: each "de la – până la" with ✕, and ＋ for one more. Their hours
+ * count in the day; in the Excel they come after the day's times, not yellow. `send(list)` sends the new list.
+ */
+function returnsCell(entry, send) {
+  const td = h("td", { class: "pair returns" });
+  let pending = false; // a new drive back being typed, not sent until both ends are there
+  let built = ""; // what the cell was built for: how many drives back, and whether a new one was being typed
+  const shape = () => `${returnsOf(entry()).length}${pending ? "+" : ""}`;
+  const pairs = [];
+  const clock = (value) => h("input", { class: "cellin clock manual", maxlength: 5, placeholder: "––:––", spellcheck: "false", autocomplete: "off", value: value == null ? "" : hhmm(value) });
+  const commit = (k) => {
+    const { from, to } = pairs[k];
+    const [start, end] = [parseHm(from.value), parseHm(to.value)];
+    const list = returnsOf(entry()).map(({ start, end }) => ({ start, end }));
+    const isNew = k >= list.length;
+    [from, to].forEach((input) => input.classList.toggle("invalid", Number.isNaN(parseHm(input.value))));
+    if (Number.isNaN(start) || Number.isNaN(end)) return;
+    if (start == null && end == null) {
+      if (isNew) return;
+      list.splice(k, 1); // both ends cleared: the drive back goes
+    } else if (start == null || end == null) {
+      return; // wait for the other end
+    } else if (isNew) {
+      pending = false;
+      list.push({ start, end: endAfter(start, end) });
+    } else {
+      list[k] = { start, end: endAfter(start, end) };
+    }
+    send(list);
+  };
+  const remove = (k) => {
+    if (k >= returnsOf(entry()).length) {
+      pending = false;
+      build();
+      return;
+    }
+    send(returnsOf(entry()).filter((_, i) => i !== k));
+  };
+  const build = () => {
+    const list = returnsOf(entry());
+    built = shape();
+    pairs.length = 0;
+    const rows = [...list, ...(pending ? [null] : [])].map((r, k) => {
+      const from = clock(r?.start);
+      const to = clock(r?.end);
+      [from, to].forEach((input) => {
+        input.addEventListener("focus", () => input.select());
+        input.addEventListener("change", () => commit(k));
+      });
+      pairs.push({ from, to });
+      const drop = h("button", { type: "button", class: "icon-btn slot", title: r ? "Șterge întoarcerea" : "Renunță", onclick: () => remove(k) }, "✕");
+      return h("div", { class: "return-line" }, from, h("span", { class: "dash" }, "–"), to, drop);
+    });
+    const plus = h("button", {
+      type: "button",
+      class: "icon-btn slot add",
+      title: "Adaugă o întoarcere: de la ce oră până la ce oră (orele ei se adună la zi; în Excel nu e galbenă)",
+      onclick: () => {
+        pending = true;
+        build();
+        pairs[pairs.length - 1].from.focus();
+      },
+    }, list.length || pending ? "＋" : "＋ întoarcere");
+    plus.hidden = pending;
+    td.replaceChildren(...rows, plus);
+  };
+  const update = () => {
+    const list = returnsOf(entry());
+    if (built !== shape()) {
+      build();
+      return;
+    }
+    // Same pairs: the values follow, but not in the field being typed in.
+    list.forEach((r, k) => {
+      for (const [input, value] of [[pairs[k].from, r.start], [pairs[k].to, r.end]]) {
+        if (document.activeElement !== input) {
+          input.value = hhmm(value);
+          input.classList.remove("invalid");
+        }
+      }
+    });
+  };
+  return { el: td, update };
+}
 
 /** The times a new interval gets: a half of the normal day first, then what is missing from the day after a break. */
 function withNewInterval(list, entry, settings) {
@@ -68,7 +171,7 @@ export function renderDaily(container, ctx, ei) {
   const head = h("tr", {},
     h("th", { rowspan: 2 }, "Zi"),
     h("th", { colspan: 3, class: "card-head" }, "Pe card (tahograf)"),
-    h("th", { colspan: 5, class: "pontaj-head" }, "Pontaj"),
+    h("th", { colspan: 6, class: "pontaj-head" }, "Pontaj"),
     h("th", { rowspan: 2, class: "calc" }, "Față de card"),
     h("th", { rowspan: 2 }));
   // Each interval cell holds two inputs (de la – până la).
@@ -80,6 +183,7 @@ export function renderDaily(container, ctx, ei) {
     h("th", { class: "pontaj-head" }, "Interval 1 (de la – până la)"),
     h("th", { class: "pontaj-head", title: "Pauza dintre cele două intervale; o poți modifica" }, "Pauză"),
     h("th", { class: "pontaj-head" }, "Interval 2 (de la – până la)"),
+    h("th", { class: "pontaj-head", title: "Întoarcere pusă de mână (aplicația nu o face singură): de la ce oră până la ce oră. Orele ei se adună la zi; în Excel apare după orele zilei, fără galben" }, "Întoarcere (de la – până la)"),
     h("th", { class: "pontaj-head" }, "Noapte"));
 
   const body = h("tbody");
@@ -90,7 +194,7 @@ export function renderDaily(container, ctx, ei) {
     const isoDay = () => `${ctx.sheet().year}-${day2(ctx.sheet().month)}-${day2(info.day)}`;
     // What is sent for a change of the times of this day.
     const sendIntervals = (list) => ctx.onDayEdit(ei, di, intervalsEdit([...list].sort((a, b) => a.start - b.start), entry(), ctx.settings()));
-    const intervalsNow = () => entry().intervals.map(({ start, end }) => ({ start, end }));
+    const intervalsNow = () => ownIntervals(entry()).map(({ start, end }) => ({ start, end }));
 
     tr.append(h("td", { class: "day-name" }, h("b", {}, day2(info.day)), " ", h("small", {}, info.weekday)));
 
@@ -123,7 +227,7 @@ export function renderDaily(container, ctx, ei) {
     // The four interval boundaries. Any change sends all of them together.
     const inputs = [];
     const boundary = ({ slot, side }) => {
-      const value = () => entry().intervals[slot]?.[side];
+      const value = () => ownIntervals(entry())[slot]?.[side];
       const binding = boundInput({
         className: "clock",
         maxlength: 5,
@@ -184,7 +288,7 @@ export function renderDaily(container, ctx, ei) {
         }
       });
       updaters.push(() => {
-        const count = entry().intervals.length;
+        const count = ownIntervals(entry()).length;
         const has = slot < count;
         button.hidden = !has && slot !== count; // ＋ only on the first free place
         button.textContent = has ? "✕" : "＋";
@@ -212,12 +316,16 @@ export function renderDaily(container, ctx, ei) {
         sendIntervals([first, { start, end: start + second.end - second.start }]);
       },
     });
-    updaters.push(pause.update, () => (pause.el.readOnly = entry().intervals.length < 2));
+    updaters.push(pause.update, () => (pause.el.readOnly = ownIntervals(entry()).length < 2));
+
+    const back = returnsCell(entry, (list) => ctx.onDayEdit(ei, di, { returns: list }));
+    updaters.push(back.update);
 
     tr.append(
       h("td", { class: "pair" }, boundary(SLOTS[0]), h("span", { class: "dash" }, "–"), boundary(SLOTS[1]), slotButton(0)),
       h("td", {}, pause.el),
-      h("td", { class: "pair" }, boundary(SLOTS[2]), h("span", { class: "dash" }, "–"), boundary(SLOTS[3]), slotButton(1)));
+      h("td", { class: "pair" }, boundary(SLOTS[2]), h("span", { class: "dash" }, "–"), boundary(SLOTS[3]), slotButton(1)),
+      back.el);
 
     tr.append(h("td", {}, add(boundInput({
       className: "night",
@@ -260,7 +368,7 @@ export function renderDaily(container, ctx, ei) {
       type: "button",
       class: "icon-btn reset",
       title: "Înapoi la calculul automat pentru ziua asta",
-      onclick: () => ctx.onDayEdit(ei, di, { overrideHours: null, overrideIntervals: null, overrideNight: null, code: null }),
+      onclick: () => ctx.onDayEdit(ei, di, { overrideHours: null, overrideIntervals: null, overrideNight: null, code: null, returns: [] }),
     }, "↺");
     updaters.push(() => (reset.hidden = !hasEdits(entry())));
     tr.append(h("td", {}, reset));
@@ -270,7 +378,7 @@ export function renderDaily(container, ctx, ei) {
   // Totals for the month.
   const totals = { worked: h("td", { class: "calc strong" }), hours: h("td", { class: "strong" }), night: h("td", { class: "strong" }), diff: h("td", { class: "calc diff strong" }) };
   const foot = h("tr", { class: "total-row" },
-    h("td", {}, "Total"), totals.worked, h("td", { colspan: 2 }), totals.hours, h("td", { colspan: 3 }), totals.night, totals.diff, h("td", {}));
+    h("td", {}, "Total"), totals.worked, h("td", { colspan: 2 }), totals.hours, h("td", { colspan: 4 }), totals.night, totals.diff, h("td", {}));
   updaters.push(() => {
     const t = employee().totals;
     totals.worked.textContent = duration(employee().days.reduce((sum, d) => sum + d.workedMin, 0));
@@ -289,7 +397,7 @@ export function renderDaily(container, ctx, ei) {
   const intro = h("div", { class: "view-intro" },
     h("div", {},
       h("b", {}, "Pontajul pe zile"),
-      h("span", { class: "muted" }, " · totul se recalculează pe măsură ce scrii. Ore (8 · 7:30 · 730 · 7,30) sau cod (CO, CM…); 0 = fără muncă; ✕ șterge un interval, ＋ adaugă unul; pauza dintre intervale se poate modifica; gol = calcul automat, ↺ = toată ziua înapoi la automat. Albastru = trecut manual.")),
+      h("span", { class: "muted" }, " · totul se recalculează pe măsură ce scrii. Ore (8 · 7:30 · 730 · 7,30) sau cod (CO, CM…); 0 = fără muncă; ✕ șterge un interval, ＋ adaugă unul; „＋ întoarcere” pune de mână o întoarcere (de la – până la), care se adună la ore și în Excel nu e galbenă; pauza dintre intervale se poate modifica; gol = calcul automat, ↺ = toată ziua înapoi la automat. Albastru = trecut manual.")),
     fields.el);
 
   container.replaceChildren(intro, h("div", { class: "table-scroll" }, table));

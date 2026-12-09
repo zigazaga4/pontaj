@@ -131,8 +131,8 @@ fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assemble
     for employee in tachograph.map(|t| t.employees.as_slice()).unwrap_or_default() {
         // Who is a truck driver is decided by the list in the settings, whatever the month on the screen says.
         let group = if settings.is_tir(&employee.name) { Group::Tir } else { Group::Tachograph };
-        // Every time of a tachograph day is the tachograph's: yellow in the file.
-        let days = employee.days.iter().map(|day| DayEntry { tachograph_intervals: day.intervals.len(), ..day.clone() }).collect();
+        // Every time of a tachograph day is the tachograph's (yellow in the file), but the drives back put by hand.
+        let days = employee.days.iter().map(tachograph_day).collect();
         add(&mut people, &mut seen, Employee { group, days, ..employee.clone() }, None, &mut warnings);
     }
     if let Some(book) = book {
@@ -185,6 +185,20 @@ fn assemble(parts: &Parts, settings: &Settings, book: Option<&Book>) -> Assemble
     Assembled { sheet, catb_at, origins }
 }
 
+/// A tachograph day as the one file writes it: its own times yellow, then the drives back put by hand in the colour of the day,
+/// each with a note on its start.
+fn tachograph_day(day: &DayEntry) -> DayEntry {
+    let own = day.own_intervals().len();
+    let mut day = DayEntry { tachograph_intervals: own, ..day.clone() };
+    let notes = day.intervals[own..].iter().enumerate().map(|(k, iv)| TimeNote {
+        interval: own + k,
+        end: false,
+        text: format!("Întoarcere trecută de mână: {}–{}", crate::time::fmt_clock(iv.start), crate::time::fmt_clock(iv.end)),
+    });
+    day.time_notes.extend(notes.collect::<Vec<_>>());
+    day
+}
+
 fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     (a.is_some() || b.is_some()).then(|| a.unwrap_or(0.0) + b.unwrap_or(0.0))
 }
@@ -198,13 +212,19 @@ fn day_of_both(tachograph: &DayEntry, catb: &DayEntry) -> DayEntry {
     // there and another one back with the Sprinter. When the card shows one drive, it is one time: from where the pontaj starts
     // it, as long as the hours the tachograph counts (the whole span of the card would add hours the day does not have). Times
     // the office typed stay.
-    let one_drive = tachograph.card_intervals.len() == 1 && tachograph.intervals.len() > 1;
+    let own = tachograph.own_intervals();
+    let one_drive = tachograph.card_intervals.len() == 1 && own.len() > 1;
     if one_drive && !catb.intervals.is_empty() && tachograph.override_intervals.is_none() {
-        let start = tachograph.intervals.iter().map(|i| i.start).min().unwrap_or_default();
-        let minutes: i32 = tachograph.intervals.iter().map(|i| i.end - i.start).sum();
-        day.intervals = vec![Interval { start, end: start + minutes }];
+        let start = own.iter().map(|i| i.start).min().unwrap_or_default();
+        let minutes: i32 = own.iter().map(|i| i.end - i.start).sum();
+        // The drives back put by hand stay after it.
+        day.intervals = std::iter::once(Interval { start, end: start + minutes }).chain(tachograph.returns.iter().cloned()).collect();
         day.tachograph_intervals = 1;
-        day.time_notes.retain(|note| note.interval < 1);
+        let joined = own.len() - 1;
+        day.time_notes.retain(|note| note.interval < 1 || note.interval >= own.len());
+        for note in day.time_notes.iter_mut().filter(|note| note.interval >= own.len()) {
+            note.interval -= joined;
+        }
     }
     if day.code.is_none() {
         match (tachograph.hours, &catb.code) {
@@ -289,6 +309,26 @@ mod tests {
         );
         let assembled = assemble(&parts, &settings, None).sheet;
         assert_eq!((assembled.working_days, assembled.norm_hours), (20, 160), "the norm of the month: 30 November is a holiday");
+    }
+
+    #[test]
+    fn a_drive_back_put_by_hand_is_not_yellow_and_has_a_note() {
+        let settings = settings();
+        let mut tachograph = people(&["Andrei Vasile"], Group::Tachograph, 2026, 11, &settings);
+        // Monday 2 November: the day's own times, then a drive back 18:00–21:30.
+        tachograph.employees[0].days[1].returns = vec![Interval { start: 18 * 60, end: 21 * 60 + 30 }];
+        crate::rules::recompute(&mut tachograph, &settings);
+        let own = tachograph.employees[0].days[1].own_intervals().len();
+        assert!(own > 0);
+        let parts = Parts { year: 2026, month: 11, tachograph: Some(&tachograph), catb: None, staff: Vec::new() };
+        let assembled = assemble(&parts, &settings, None).sheet;
+        let day = &assembled.employees[0].days[1];
+        assert_eq!((day.tachograph_intervals, day.intervals.len()), (own, own + 1), "only the tachograph's own times are yellow");
+        assert_eq!(day.intervals[own], Interval { start: 18 * 60, end: 21 * 60 + 30 });
+        let notes: Vec<(usize, bool, &str)> = day.time_notes.iter().map(|n| (n.interval, n.end, n.text.as_str())).collect();
+        assert_eq!(notes, [(own, false, "Întoarcere trecută de mână: 18:00–21:30")]);
+        let other = &assembled.employees[0].days[2];
+        assert_eq!(other.tachograph_intervals, other.intervals.len(), "a day without a drive back is all yellow");
     }
 
     #[test]

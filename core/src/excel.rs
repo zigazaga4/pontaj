@@ -598,6 +598,9 @@ fn audit_remarks(entry: &DayEntry) -> String {
     if entry.override_night.is_some() {
         remarks.push("noapte trecută manual");
     }
+    if !entry.returns.is_empty() && entry.code.is_none() {
+        remarks.push("întoarcere trecută manual");
+    }
     if entry.intervals_off {
         remarks.push("intervalele nu însumează orele");
     }

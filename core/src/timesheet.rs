@@ -168,6 +168,11 @@ pub struct DayEntry {
     /// it is outside the norm of the month. Set by [`crate::roster`] from the dates on the staff list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub not_employed: bool,
+    /// The drives back (întoarceri) the office puts by hand on a tachograph day, from one time to another: never made up by the app
+    /// (unlike Categoria B). Their time counts in the hours of the day and they come after the day's own times, in the colour of the
+    /// day in the Excel (not yellow: the tachograph did not record them).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub returns: Vec<Interval>,
     /// Remarks written beside some of the day's start/end times (a note on that cell in the Excel): for instance that time
     /// was added to the first departure. Only the mode that has something to say sets them.
     pub time_notes: Vec<TimeNote>,
@@ -186,6 +191,13 @@ pub struct DayEntry {
     /// yellow; the times of Categoria B after them keep the colour of the day. See [`crate::combined`].
     #[serde(skip_serializing_if = "is_zero")]
     pub tachograph_intervals: usize,
+}
+
+impl DayEntry {
+    /// The day's own times, without the drives back put by hand ([`DayEntry::returns`], which `rules::recompute` puts after them).
+    pub fn own_intervals(&self) -> &[Interval] {
+        &self.intervals[..self.intervals.len().saturating_sub(self.returns.len())]
+    }
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -385,7 +397,7 @@ pub fn remove_source(sheet: &mut Timesheet, source: &str, settings: &Settings) {
         return; // the rows with no PDF are the ones added by hand
     }
     sheet.sources.retain(|name| name != source);
-    let typed = |day: &DayEntry| day.override_hours.is_some() || day.override_night.is_some() || day.override_intervals.is_some() || day.code.is_some();
+    let typed = |day: &DayEntry| day.override_hours.is_some() || day.override_night.is_some() || day.override_intervals.is_some() || day.code.is_some() || !day.returns.is_empty();
     sheet.employees.retain_mut(|employee| {
         let before = employee.activities.len();
         employee.activities.retain(|row| row.source != source);

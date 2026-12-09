@@ -57,23 +57,29 @@ const timeClass = (entry) => `cell time ${entry.intervalsOff ? "warn" : ""} ${aw
  * following their length. Both ends empty take the interval out (an interval that was not there leaves the day as it is). A time left as it was keeps its value (an end after midnight stays after midnight).
  */
 function timesEdit(entry, slot, startText, endText) {
-  const original = entry.intervals[slot];
+  // The drives back put by hand come after the day's own times: a change of one of them stays a drive back.
+  const back = entry.returns ?? [];
+  const own = Math.max(0, entry.intervals.length - back.length);
+  const isReturn = back.length > 0 && slot >= own && slot < entry.intervals.length;
+  const at = isReturn ? slot - own : slot;
+  const list = (isReturn ? back : entry.intervals.slice(0, own)).map(({ start, end }) => ({ start, end }));
+  const original = list[at];
   const read = (text, was) => (was != null && text.trim() === hhmm(was) ? was : parseHm(text));
   const from = read(startText, original?.start);
   const to = read(endText, original?.end);
   if (Number.isNaN(from) || Number.isNaN(to)) return {};
-  const list = entry.intervals.map(({ start, end }) => ({ start, end }));
   if (from == null && to == null) {
     if (!original) return {}; // nothing was there and nothing is written: the day stays as it is
-    list.splice(slot, 1);
+    list.splice(at, 1);
   } else if (from == null || to == null) {
     return {};
   } else {
     let end = to;
     while (end <= from) end += DAY;
     while (end - DAY > from) end -= DAY;
-    list[Math.min(slot, list.length)] = { start: from, end };
+    list[Math.min(at, list.length)] = { start: from, end };
   }
+  if (isReturn) return { returns: list };
   return { overrideIntervals: list.length ? list : null, overrideHours: null, code: null };
 }
 
@@ -319,6 +325,8 @@ export function renderDetails(target, sheet, ei, di) {
   if (entry.hours != null) {
     const ivs = entry.intervals.map((i) => `${clock(i.start)}–${clock(i.end)}`).join(" · ");
     parts.push(h("span", {}, `Pontaj: ${hoursText(entry.hours)} ore${entry.overrideHours != null ? " (manual)" : ""} → ${ivs}`));
+    const back = (entry.returns ?? []).map((i) => `${clock(i.start)}–${clock(i.end)}`).join(" · ");
+    if (back && !entry.code) parts.push(h("span", { class: "pill manual" }, `Întoarcere (de mână): ${back}`));
     parts.push(h("span", { class: "muted" },
       entry.nightHours ? `Noapte: ${hoursText(entry.nightHours)} ore` : entry.nightMin > 0 ? `Noapte: ${duration(entry.nightMin)} (sub prag, nu se trece)` : "Fără ore de noapte"));
   }
